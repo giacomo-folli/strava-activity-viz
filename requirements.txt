@@ -1,0 +1,8 @@
+# No external dependencies required - uses only Python standard library
+# The tool uses:
+# - argparse (built-in)
+# - sqlite3 (built-in)
+# - datetime (built-in)
+# - collections (built-in)
+# - json (built-in)
+# - sys (built-in)
