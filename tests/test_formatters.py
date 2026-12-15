@@ -11,6 +11,7 @@ from strava_visualizer.utils.formatters import (
     format_distance,
     format_duration,
     format_elevation,
+    truncate_text,
 )
 
 
@@ -40,11 +41,19 @@ class TestFormatters(unittest.TestCase):
         self.assertEqual(format_distance(500), "500 m")
         self.assertEqual(format_distance(1000), "1.00 km")
         self.assertEqual(format_distance(12345.6), "12.35 km")
+        self.assertEqual(format_distance(2847320), "2,847.32 km")
 
     def test_format_elevation(self):
         self.assertEqual(format_elevation(None), "N/A")
         self.assertEqual(format_elevation(0), "0 m")
         self.assertEqual(format_elevation(456.7), "457 m")
+        self.assertEqual(format_elevation(28456), "28,456 m")
+
+    def test_truncate_text(self):
+        self.assertEqual(truncate_text("Short", 10), "Short")
+        self.assertEqual(truncate_text("A very long activity title indeed", 15), "A very long ...")
+        self.assertEqual(truncate_text("abcdef", 3), "abc")
+        self.assertEqual(truncate_text("abcdef", 0), "")
 
     def test_format_date(self):
         self.assertEqual(format_date(None), "N/A")
@@ -68,6 +77,10 @@ class TestFormatters(unittest.TestCase):
         none_lines = create_bar_chart({None: None}, max_width=10)
         self.assertIn("Unknown", none_lines[0])
         self.assertTrue(none_lines[0].endswith(" N/A"))
+
+        # Long labels dynamically widen column so bars still align
+        aligned = create_bar_chart({"HighIntensityIntervalTraining": 10, "Run": 5}, max_width=10)
+        self.assertEqual(aligned[0].index("█"), aligned[1].index("█"))
 
 
 class TestColors(unittest.TestCase):

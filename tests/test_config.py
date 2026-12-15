@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from strava_visualizer.config.config_manager import StravaConfig
+from strava_visualizer.config.config_manager import StravaConfig, resolve_default_config_file
 from strava_visualizer.utils.colors import Colors
 
 
@@ -38,6 +38,33 @@ class TestStravaConfig(unittest.TestCase):
         self.assertIsNone(cfg.get_default_year())
         self.assertEqual(cfg.get_date_format(), "%Y-%m-%d")
         self.assertTrue(cfg.use_colors())
+        self.assertFalse(cfg.config.has_option("Database", "auto_connect"))
+
+    def test_xdg_default_and_legacy_fallback(self):
+        xdg_root = self.tmp_path / "xdg"
+        with patch.dict(os.environ, {"HOME": str(self.tmp_path), "XDG_CONFIG_HOME": str(xdg_root)}):
+            # New install defaults to XDG path
+            self.assertEqual(
+                Path(resolve_default_config_file()),
+                xdg_root / "strava-visualizer" / "config.ini",
+            )
+            # Legacy file is respected if XDG file doesn't exist yet
+            legacy = self.tmp_path / ".strava_visualizer" / "config.ini"
+            legacy.parent.mkdir(parents=True)
+            legacy.write_text("[Database]\npath = /legacy.db\n", encoding="utf-8")
+            self.assertEqual(Path(resolve_default_config_file()), legacy)
+
+            # XDG file takes precedence once it exists
+            xdg_cfg = xdg_root / "strava-visualizer" / "config.ini"
+            xdg_cfg.parent.mkdir(parents=True)
+            xdg_cfg.write_text("[Database]\npath = /xdg.db\n", encoding="utf-8")
+            self.assertEqual(Path(resolve_default_config_file()), xdg_cfg)
+
+    def test_custom_config_file_override(self):
+        custom = self.tmp_path / "nested" / "custom.ini"
+        cfg = StravaConfig(config_file=str(custom))
+        self.assertTrue(custom.is_file())
+        self.assertEqual(Path(cfg.config_file), custom.resolve())
 
     def test_set_db_path_creates_missing_database_section(self):
         cfg_dir = self.tmp_path / "nosec"

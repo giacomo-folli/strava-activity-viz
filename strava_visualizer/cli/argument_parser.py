@@ -1,11 +1,13 @@
 """Command line argument parsing."""
 
+from __future__ import annotations
+
 import argparse
 
 USE_CONFIG_DEFAULT = object()
 
 
-def positive_int(value):
+def positive_int(value: str) -> int:
     """Argparse type validator requiring a positive integer (>= 1)."""
     try:
         parsed = int(value)
@@ -16,7 +18,7 @@ def positive_int(value):
     return parsed
 
 
-def create_argument_parser():
+def create_argument_parser() -> argparse.ArgumentParser:
     """Create and configure the argument parser."""
     parser = argparse.ArgumentParser(description="Visualize Strava activities from local database")
     parser.add_argument("database", nargs='?', help="Path to SQLite database file")
@@ -41,5 +43,6 @@ def create_argument_parser():
     parser.add_argument("--config", action="store_true", help="Show current configuration")
     parser.add_argument("--edit-config", action="store_true", help="Edit configuration file")
     parser.add_argument("--set-db", type=str, help="Set default database path")
+    parser.add_argument("--config-file", type=str, help="Path to custom configuration file")
 
     return parser

@@ -1,29 +1,21 @@
 """Summary statistics visualizer."""
 
-from ..database.filters import build_activity_filters
+from __future__ import annotations
+
+import sqlite3
+from typing import TYPE_CHECKING
+
+from ..database.queries import get_activity_summary
 from ..utils.colors import Colors
 from ..utils.formatters import format_distance, format_duration, format_elevation
 
+if TYPE_CHECKING:
+    from ..config.config_manager import StravaConfig
 
-def show_activity_summary(conn, config=None):
-    """Get overall activity summary statistics."""
-    cursor = conn.cursor()
-    where_clause, params = build_activity_filters(config)
 
-    # Basic stats
-    cursor.execute(f"""
-        SELECT
-            COUNT(*) as total_activities,
-            SUM(distance) as total_distance,
-            SUM(moving_time) as total_moving_time,
-            SUM(elapsed_time) as total_elapsed_time,
-            SUM(total_elevation_gain) as total_elevation,
-            AVG(distance) as avg_distance,
-            AVG(moving_time) as avg_moving_time
-        FROM activity{where_clause}
-    """, params)
-
-    stats = cursor.fetchone()
+def show_activity_summary(conn: sqlite3.Connection, config: StravaConfig | None = None) -> None:
+    """Render overall activity summary statistics."""
+    stats = get_activity_summary(conn, config)
 
     print(f"{Colors.HEADER}{Colors.BOLD}=== STRAVA ACTIVITIES SUMMARY ==={Colors.ENDC}")
     print(f"{Colors.OKBLUE}Total Activities:{Colors.ENDC} {stats['total_activities']}")

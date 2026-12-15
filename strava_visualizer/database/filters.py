@@ -1,15 +1,25 @@
 """Shared SQL filter builder for activity queries."""
 
+from __future__ import annotations
 
-def build_activity_filters(config=None, extra_conditions=None, extra_params=None):
+from typing import TYPE_CHECKING, Any, Sequence
+
+if TYPE_CHECKING:
+    from ..config.config_manager import StravaConfig
+
+
+def build_activity_filters(
+    config: StravaConfig | None = None,
+    extra_conditions: Sequence[str] | None = None,
+    extra_params: Sequence[Any] | None = None,
+) -> tuple[str, list[Any]]:
     """Build a parameterized SQL WHERE clause from config filters and extra conditions.
 
     Returns:
-        tuple[str, list]: (where_clause, params) where where_clause is either
-        "" or " WHERE <cond1> AND <cond2> ...".
+        (where_clause, params) where where_clause is "" or " WHERE <cond1> AND <cond2> ...".
     """
-    conditions = []
-    params = []
+    conditions: list[str] = []
+    params: list[Any] = []
 
     if extra_conditions:
         for cond in extra_conditions:

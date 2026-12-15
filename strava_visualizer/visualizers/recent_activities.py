@@ -1,30 +1,31 @@
 """Recent activities visualizer."""
 
-from ..database.filters import build_activity_filters
+from __future__ import annotations
+
+import sqlite3
+from typing import TYPE_CHECKING
+
+from ..database.queries import get_recent_activities
 from ..utils.colors import Colors
-from ..utils.formatters import format_date, format_distance, format_duration, format_elevation
+from ..utils.formatters import (
+    format_date,
+    format_distance,
+    format_duration,
+    format_elevation,
+    truncate_text,
+)
+
+if TYPE_CHECKING:
+    from ..config.config_manager import StravaConfig
 
 
-def show_recent_activities(conn, limit=10, config=None):
-    """Show recent activities."""
-    cursor = conn.cursor()
-    where_clause, params = build_activity_filters(config)
-    params.append(limit)
-
-    cursor.execute(f"""
-        SELECT
-            name,
-            type,
-            start_date,
-            distance,
-            moving_time,
-            total_elevation_gain
-        FROM activity{where_clause}
-        ORDER BY start_date DESC
-        LIMIT ?
-    """, params)
-
-    activities = cursor.fetchall()
+def show_recent_activities(
+    conn: sqlite3.Connection,
+    limit: int = 10,
+    config: StravaConfig | None = None,
+) -> None:
+    """Render recent activities in a dynamically aligned table."""
+    activities = get_recent_activities(conn, limit, config)
 
     print(f"{Colors.HEADER}{Colors.BOLD}=== RECENT ACTIVITIES (Last {limit}) ==={Colors.ENDC}")
 
@@ -34,17 +35,34 @@ def show_recent_activities(conn, limit=10, config=None):
         return
 
     date_format = config.get_date_format() if config else "%Y-%m-%d"
+    headers = ("Date", "Type", "Distance", "Time", "Elevation", "Name")
 
-    print(f"{'Date':<12} {'Type':<12} {'Distance':<10} {'Time':<10} {'Elevation':<10} {'Name'}")
-    print("-" * 80)
+    formatted_rows = [
+        (
+            format_date(activity["start_date"], date_format),
+            activity["type"] or "Unknown",
+            format_distance(activity["distance"]),
+            format_duration(activity["moving_time"]),
+            format_elevation(activity["total_elevation_gain"]),
+            truncate_text(activity["name"] or "Unnamed Activity", 30),
+        )
+        for activity in activities
+    ]
 
-    for activity in activities:
-        date = format_date(activity['start_date'], date_format)
-        activity_type = activity['type'] or "Unknown"
-        distance = format_distance(activity['distance'])
-        time = format_duration(activity['moving_time'])
-        elevation = format_elevation(activity['total_elevation_gain'])
-        name = activity['name'] or "Unnamed Activity"
+    widths = [
+        max(len(headers[col]), *(len(row[col]) for row in formatted_rows))
+        for col in range(len(headers) - 1)
+    ]
 
-        print(f"{date:<12} {activity_type:<12} {distance:<10} {time:<10} {elevation:<10} {name[:30]}")
+    def _format_row(cols: tuple[str, ...]) -> str:
+        fixed = "  ".join(f"{cols[i]:<{widths[i]}}" for i in range(len(widths)))
+        return f"{fixed}  {cols[-1]}"
+
+    header_line = _format_row(headers)
+    max_row_width = max(len(header_line), *(len(_format_row(row)) for row in formatted_rows))
+
+    print(header_line)
+    print("-" * max_row_width)
+    for row in formatted_rows:
+        print(_format_row(row))
     print()

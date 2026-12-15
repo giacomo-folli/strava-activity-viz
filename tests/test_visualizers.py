@@ -8,8 +8,9 @@ import unittest
 from pathlib import Path
 
 from strava_visualizer.config.config_manager import StravaConfig
+from strava_visualizer.database.queries import get_activity_summary, get_gear_stats, get_personal_records
 from strava_visualizer.utils.colors import Colors
-from strava_visualizer.visualizers.all_visualizers import (
+from strava_visualizer.visualizers import (
     show_activity_summary,
     show_activity_types,
     show_gear_stats,
@@ -199,6 +200,58 @@ class TestVisualizers(unittest.TestCase):
             self.assertIn("No data found", _capture_stdout(show_monthly_stats, empty_conn, None, self.config))
         finally:
             empty_conn.close()
+
+    def test_recent_table_dynamic_alignment_and_ellipsis(self):
+        conn = _create_memory_db(
+            rows=[
+                (
+                    1,
+                    "A Very Long Mountain Bike Adventure Through The Alps",
+                    "2024-07-10T06:00:00Z",
+                    45296,
+                    46000,
+                    123456.0,
+                    2450.0,
+                    None,
+                    "MountainBikeRide",
+                    0,
+                    0,
+                ),
+                (2, "Short Run", "2024-07-09T07:00:00Z", 1200, 1250, 4000.0, 45.0, None, "Run", 0, 0),
+            ]
+        )
+        try:
+            out = _capture_stdout(show_recent_activities, conn, 5, self.config)
+            lines = [line for line in out.splitlines() if line.strip()]
+            header_line = lines[1]
+            row1 = lines[3]
+            row2 = lines[4]
+            self.assertEqual(header_line.index("Distance"), row1.index("123.46 km"))
+            self.assertEqual(header_line.index("Distance"), row2.index("4.00 km"))
+            self.assertIn("A Very Long Mountain Bike A...", row1)
+        finally:
+            conn.close()
+
+    def test_query_layer_returns_structured_data(self):
+        conn = _create_memory_db(
+            bikes=[("b1", "Gravel Bike")],
+            rows=[
+                (1, "Gravel Spin", "2024-08-01T08:00:00Z", 3600, 3800, 42000.0, 600.0, "b1", "GravelRide", 0, 0),
+            ],
+        )
+        try:
+            summary = get_activity_summary(conn, self.config)
+            self.assertEqual(summary["total_activities"], 1)
+            self.assertEqual(summary["total_distance"], 42000.0)
+
+            gear = get_gear_stats(conn, self.config)
+            self.assertEqual(len(gear), 1)
+            self.assertEqual(gear[0]["gear_name"], "Gravel Bike")
+
+            prs = get_personal_records(conn, self.config)
+            self.assertEqual(prs["longest_distance"]["name"], "Gravel Spin")
+        finally:
+            conn.close()
 
 
 if __name__ == "__main__":

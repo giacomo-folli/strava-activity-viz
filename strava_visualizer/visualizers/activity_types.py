@@ -1,29 +1,21 @@
 """Activity types breakdown visualizer."""
 
-from ..database.filters import build_activity_filters
+from __future__ import annotations
+
+import sqlite3
+from typing import TYPE_CHECKING
+
+from ..database.queries import get_activity_types
 from ..utils.colors import Colors
 from ..utils.formatters import create_bar_chart
 
+if TYPE_CHECKING:
+    from ..config.config_manager import StravaConfig
 
-def show_activity_types(conn, config=None):
-    """Show breakdown by activity type."""
-    cursor = conn.cursor()
-    where_clause, params = build_activity_filters(
-        config, extra_conditions=["type IS NOT NULL"]
-    )
 
-    cursor.execute(f"""
-        SELECT
-            type,
-            COUNT(*) as count,
-            SUM(distance) as total_distance,
-            SUM(moving_time) as total_time
-        FROM activity{where_clause}
-        GROUP BY type
-        ORDER BY count DESC
-    """, params)
-
-    activities = cursor.fetchall()
+def show_activity_types(conn: sqlite3.Connection, config: StravaConfig | None = None) -> None:
+    """Render breakdown by activity type."""
+    activities = get_activity_types(conn, config)
 
     print(f"{Colors.HEADER}{Colors.BOLD}=== ACTIVITIES BY TYPE ==={Colors.ENDC}")
 
@@ -35,14 +27,14 @@ def show_activity_types(conn, config=None):
     chart_width = config.get_chart_width() if config else 50
 
     # Count chart
-    type_counts = {row['type']: row['count'] for row in activities}
+    type_counts = {row["type"]: row["count"] for row in activities}
     print(f"{Colors.OKCYAN}Activity Count:{Colors.ENDC}")
     for line in create_bar_chart(type_counts, chart_width):
         print(f"  {line}")
     print()
 
     # Distance chart
-    type_distances = {row['type']: (row['total_distance'] or 0) / 1000 for row in activities}  # Convert to km
+    type_distances = {row["type"]: (row["total_distance"] or 0) / 1000 for row in activities}
     print(f"{Colors.OKCYAN}Total Distance (km):{Colors.ENDC}")
     for line in create_bar_chart(type_distances, chart_width, value_format=".2f"):
         print(f"  {line}")

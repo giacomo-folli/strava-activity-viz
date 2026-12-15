@@ -1,82 +1,86 @@
 # Strava Activities Visualizer
 
-A modular Python CLI tool to visualize Strava activities from a local SQLite database in the terminal. Built with a clean, extensible architecture that separates concerns into distinct modules for easy maintenance and enhancement.
+A modular Python CLI tool to visualize Strava activities from a local SQLite database in the terminal. Built with a clean, extensible architecture using only the Python standard library.
 
 ## Features
 
 - **Activity Summary**: Overall statistics including total activities, distance, time, and elevation
 - **Activity Types**: Breakdown by activity type (running, cycling, etc.) with ASCII bar charts
 - **Monthly Statistics**: Monthly activity counts and distances with optional year filtering
-- **Recent Activities**: List of most recent activities with key details
+- **Recent Activities**: List of most recent activities in a dynamically aligned table
 - **Gear Statistics**: Statistics by bike/gear used
-- **Personal Records**: Longest distance, time, and highest elevation activities
-- **Configuration Management**: Persistent settings with automatic config file creation
-- **Flexible Filtering**: Exclude trainer activities, commutes, or set minimum distance thresholds
-- **Colorized Output**: Terminal colors for better readability (configurable)
+- **Personal Records**: Longest distance, moving time, and highest elevation gain activities
+- **Configuration Management**: Persistent XDG-compliant settings with automatic config file creation and `--config-file` override
+- **Consistent Filtering**: Exclude trainer activities, commutes, or set minimum distance thresholds across all visualizations
+- **Colorized Output**: Terminal colors for better readability (respects `use_colors`, `NO_COLOR`, and TTY detection)
 - **ASCII Bar Charts**: Visual representation of data in the terminal
 
 ## Project Structure
 
 ```
-strava-visualizer/
-├── main.py                 # Entry point script
-├── src/                    # Main source package
-│   ├── cli/               # Command-line interface
-│   │   ├── main.py        # Main application logic
-│   │   └── argument_parser.py  # CLI argument parsing
-│   ├── config/            # Configuration management
-│   │   └── config_manager.py   # Settings and config file handling
-│   ├── database/          # Database operations
-│   │   └── connection.py  # SQLite connection utilities
-│   ├── utils/             # Utility functions
-│   │   ├── colors.py      # Terminal color definitions
-│   │   └── formatters.py  # Data formatting utilities
-│   └── visualizers/       # Data visualization modules
-│       ├── all_visualizers.py  # Convenience imports
-│       ├── summary.py     # Activity summary statistics
-│       ├── activity_types.py   # Activity type breakdown
-│       ├── monthly_stats.py    # Monthly statistics
+strava-activity-viz/
+├── main.py                      # Direct entry point script
+├── pyproject.toml               # Package metadata and console script definition
+├── strava_visualizer/           # Main source package
+│   ├── cli/                     # Command-line interface
+│   │   ├── main.py              # Main application logic
+│   │   └── argument_parser.py   # CLI argument parsing
+│   ├── config/                  # Configuration management
+│   │   └── config_manager.py    # Settings and config file handling
+│   ├── database/                # Database operations
+│   │   ├── connection.py        # Read-only SQLite connection utilities
+│   │   ├── filters.py           # Shared SQL filter builder
+│   │   └── queries.py           # Decoupled SQL query functions
+│   ├── utils/                   # Utility functions
+│   │   ├── colors.py            # Terminal color definitions & TTY/NO_COLOR handling
+│   │   └── formatters.py        # Data formatting & ASCII bar chart utilities
+│   └── visualizers/             # Data visualization modules
+│       ├── __init__.py          # Package exports
+│       ├── summary.py           # Activity summary statistics
+│       ├── activity_types.py    # Activity type breakdown
+│       ├── monthly_stats.py     # Monthly statistics
 │       ├── recent_activities.py # Recent activities list
-│       ├── gear_stats.py  # Gear/bike statistics
-│       └── personal_records.py # Personal records
-├── config_sample.ini       # Sample configuration file
-├── db-schema.md           # Database schema documentation
-└── requirements.txt       # Python dependencies (none - stdlib only)
+│       ├── gear_stats.py        # Gear/bike statistics
+│       └── personal_records.py  # Personal records
+├── tests/                       # Automated unittest suite
+├── config_sample.ini            # Sample configuration file
+├── db-schema.md                 # Database schema documentation
+└── requirements.txt             # Dependencies note (stdlib only)
 ```
 
 ## Database Schema
 
-The tool expects a SQLite database with the following schema:
+The tool expects a SQLite database with the [`strava-offline`](https://github.com/liskin/strava-offline) schema:
 
 ```sql
 CREATE TABLE bike (
-    id TEXT PRIMARY KEY, 
-    name TEXT, 
+    id TEXT PRIMARY KEY,
+    name TEXT,
     json TEXT
 );
 
 CREATE TABLE activity (
-    id INTEGER PRIMARY KEY, 
-    upload_id TEXT, 
-    name TEXT, 
-    start_date TEXT, 
-    moving_time INTEGER, 
-    elapsed_time INTEGER, 
-    distance REAL, 
-    total_elevation_gain REAL, 
-    gear_id TEXT, 
-    type TEXT, 
-    sport_type TEXT, 
-    commute BOOLEAN, 
-    trainer BOOLEAN, 
-    has_location_data BOOLEAN, 
+    id INTEGER PRIMARY KEY,
+    upload_id TEXT,
+    name TEXT,
+    start_date TEXT,
+    moving_time INTEGER,
+    elapsed_time INTEGER,
+    distance REAL,
+    total_elevation_gain REAL,
+    gear_id TEXT,
+    type TEXT,
+    sport_type TEXT,
+    commute BOOLEAN,
+    trainer BOOLEAN,
+    has_location_data BOOLEAN,
     json TEXT
 );
 ```
 
 ## Configuration
 
-The tool supports a configuration file that stores your database path and other settings. The configuration file is automatically created at `~/.strava_visualizer/config.ini` on first run.
+The configuration file is stored at `$XDG_CONFIG_HOME/strava-visualizer/config.ini` (defaulting to `~/.config/strava-visualizer/config.ini` on Linux/macOS, or `%APPDATA%\strava-visualizer\config.ini` on Windows). If an existing legacy `~/.strava_visualizer/config.ini` is present, it is used automatically for backwards compatibility. You can also pass `--config-file PATH` to override the location.
 
 ### Configuration Management
 
@@ -89,21 +93,21 @@ python main.py --config
 
 # Edit configuration file in your default editor
 python main.py --edit-config
+
+# Use a custom configuration file
+python main.py --config-file /path/to/custom.ini --summary
 ```
 
 ### Configuration Options
 
-The configuration file supports the following sections and options:
-
 **[Database]**
 - `path`: Default database file path
-- `auto_connect`: Auto-connect on startup (future feature)
 
 **[Display]**
 - `max_chart_width`: Maximum width for ASCII bar charts (default: 50)
 - `default_recent_limit`: Default number of recent activities to show (default: 10)
-- `use_colors`: Enable terminal colors (default: true)
-- `date_format`: Date format for display (default: %Y-%m-%d)
+- `use_colors`: Enable terminal colors (default: true; disabled automatically on non-TTY streams or when `NO_COLOR` is set)
+- `date_format`: Date format for display using `strftime` tokens (default: `%Y-%m-%d`)
 
 **[Filters]**
 - `default_year`: Default year for monthly statistics (empty = all years)
@@ -141,7 +145,8 @@ python main.py /path/to/your/strava.db --monthly
 # Show monthly statistics for specific year
 python main.py /path/to/your/strava.db --monthly --year 2023
 
-# Show recent activities (default: 10)
+# Show recent activities (uses config default if N is omitted)
+python main.py /path/to/your/strava.db --recent
 python main.py /path/to/your/strava.db --recent 20
 
 # Show gear statistics
@@ -158,8 +163,8 @@ python main.py /path/to/your/strava.db --records
 - `--summary`: Show overall summary statistics
 - `--types`: Show activity types breakdown with bar charts
 - `--monthly`: Show monthly statistics
-- `--year YEAR`: Filter monthly stats by specific year
-- `--recent N`: Show N recent activities (uses config default if not specified)
+- `--year YEAR`: Filter monthly stats by specific year (use with `--monthly` or `--all`)
+- `--recent [N]`: Show N recent activities (uses config default if N is omitted)
 - `--gear`: Show statistics by gear/bike
 - `--records`: Show personal records
 - `--all`: Show all visualizations
@@ -168,6 +173,7 @@ python main.py /path/to/your/strava.db --records
 - `--config`: Show current configuration settings
 - `--edit-config`: Open configuration file in default editor
 - `--set-db PATH`: Set default database path
+- `--config-file PATH`: Path to custom configuration file
 
 ## Example Output
 
@@ -190,11 +196,11 @@ Activity Count:
   VirtualRide     ██ 4
 
 === RECENT ACTIVITIES (Last 5) ===
-Date         Type         Distance   Time       Elevation  Name
---------------------------------------------------------------------------------
-2024-01-15   Ride         45.23 km   1h 32m 15s 456 m      Morning Ride to the Hills
-2024-01-14   Run          8.50 km    35m 20s    89 m       Easy Recovery Run
-2024-01-13   Ride         67.89 km   2h 18m 45s 892 m      Weekend Long Ride
+Date        Type  Distance  Time        Elevation  Name
+---------------------------------------------------------------------------
+2024-01-15  Ride  45.23 km  1h 32m 15s  456 m      Morning Ride to the Hills
+2024-01-14  Run   8.50 km   35m 20s     89 m       Easy Recovery Run
+2024-01-13  Ride  67.89 km  2h 18m 45s  892 m      Weekend Long Ride
 ```
 
 ## Installation
@@ -217,34 +223,24 @@ Date         Type         Distance   Time       Elevation  Name
    strava-visualizer your_database.db
    ```
 
-### Option 3: Development Setup
-1. Clone the repository
-2. Create a virtual environment (recommended):
-   ```bash
-   python -m venv venv
-   source venv/bin/activate  # On Windows: venv\Scripts\activate
-   ```
-3. Install in development mode:
-   ```bash
-   pip install -e .
-   ```
+## Testing
+
+Run the built-in test suite (no external test runner required):
+
+```bash
+python -m unittest discover -s tests -v
+```
 
 ## Requirements
 
-- Python 3.6+
-- No external dependencies (uses only Python standard library)
+- Python 3.9+
+- No external runtime dependencies (uses only Python standard library)
 - SQLite database with Strava activity data
 
 ## Data Format Notes
 
 - **Distances**: Stored in meters, displayed in km/m as appropriate
 - **Times**: Stored in seconds, displayed in human-readable format (hours, minutes, seconds)
-- **Dates**: Expected in ISO format (YYYY-MM-DD HH:MM:SS)
+- **Dates**: ISO-8601 (`YYYY-MM-DDTHH:MM:SSZ` or `YYYY-MM-DD HH:MM:SS`), formatted according to `date_format`
 - **Elevation**: Stored and displayed in meters
-
-## Troubleshooting
-
-- Ensure your database file path is correct
-- Check that your database has the expected schema
-- Verify that the database file is readable
-- For empty visualizations, check if your data has the expected field values (not NULL)
+- **Database Access**: Opened in read-only mode

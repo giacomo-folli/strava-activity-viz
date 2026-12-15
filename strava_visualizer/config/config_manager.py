@@ -1,33 +1,69 @@
 """Configuration management for Strava Visualizer."""
 
+from __future__ import annotations
+
 import configparser
 import os
+from pathlib import Path
 import shlex
 import subprocess
 import sys
+
 from ..utils.colors import Colors
+
+
+def resolve_default_config_file() -> str:
+    """Resolve the default config.ini path using XDG conventions with legacy fallback."""
+    if os.name == 'nt':
+        base = Path(os.environ.get('APPDATA') or Path.home())
+    else:
+        xdg = os.environ.get('XDG_CONFIG_HOME', '').strip()
+        base = Path(xdg).expanduser() if xdg else Path.home() / '.config'
+
+    xdg_config = base / 'strava-visualizer' / 'config.ini'
+    legacy_config = Path.home() / '.strava_visualizer' / 'config.ini'
+
+    if xdg_config.exists():
+        return str(xdg_config)
+    if legacy_config.exists():
+        return str(legacy_config)
+    return str(xdg_config)
 
 
 class StravaConfig:
     """Manages configuration settings for the Strava Visualizer."""
 
-    def __init__(self, config_dir=None):
-        self.config_dir = os.path.expanduser(config_dir or "~/.strava_visualizer")
-        self.config_file = os.path.join(self.config_dir, "config.ini")
+    def __init__(
+        self,
+        config_dir: str | Path | None = None,
+        config_file: str | Path | None = None,
+    ) -> None:
+        if config_file is not None:
+            resolved_file = Path(config_file).expanduser().resolve()
+            self.config_file = str(resolved_file)
+            self.config_dir = str(resolved_file.parent)
+        elif config_dir is not None:
+            resolved_dir = Path(config_dir).expanduser()
+            self.config_dir = str(resolved_dir)
+            self.config_file = str(resolved_dir / "config.ini")
+        else:
+            self.config_file = resolve_default_config_file()
+            self.config_dir = str(Path(self.config_file).parent)
+
         self.config = configparser.ConfigParser(interpolation=None)
         self.load_config()
 
-    def ensure_config_dir(self):
+    def ensure_config_dir(self) -> None:
         """Ensure the config directory exists."""
         os.makedirs(self.config_dir, exist_ok=True)
 
-    def load_config(self):
+    def load_config(self) -> None:
         """Load configuration from file or create default."""
         self.ensure_config_dir()
 
         if os.path.exists(self.config_file):
             try:
-                self.config.read(self.config_file)
+                self.config.read(self.config_file, encoding='utf-8')
             except configparser.Error as e:
                 print(
                     f"{Colors.FAIL}Error: Failed to parse config file '{self.config_file}': {e}{Colors.ENDC}",
@@ -37,55 +73,54 @@ class StravaConfig:
         else:
             self.create_default_config()
 
-    def create_default_config(self):
+    def create_default_config(self) -> None:
         """Create default configuration file."""
         self.config['Database'] = {
             'path': '',
-            'auto_connect': 'false'
         }
 
         self.config['Display'] = {
             'max_chart_width': '50',
             'default_recent_limit': '10',
             'use_colors': 'true',
-            'date_format': '%Y-%m-%d'
+            'date_format': '%Y-%m-%d',
         }
 
         self.config['Filters'] = {
             'default_year': '',
             'exclude_trainer': 'false',
             'exclude_commute': 'false',
-            'min_distance': '0'
+            'min_distance': '0',
         }
 
         self.save_config()
 
-    def save_config(self):
+    def save_config(self) -> None:
         """Save configuration to file."""
         self.ensure_config_dir()
         with open(self.config_file, 'w', encoding='utf-8') as f:
             self.config.write(f)
 
-    def get_db_path(self):
+    def get_db_path(self) -> str:
         """Get the configured database path."""
         return self.config.get('Database', 'path', fallback='').strip()
 
-    def set_db_path(self, path):
+    def set_db_path(self, path: str) -> None:
         """Set the database path."""
         if not self.config.has_section('Database'):
             self.config.add_section('Database')
         self.config.set('Database', 'path', path)
         self.save_config()
 
-    def get_display_setting(self, key, fallback=None):
+    def get_display_setting(self, key: str, fallback: str | None = None) -> str | None:
         """Get a display setting."""
         return self.config.get('Display', key, fallback=fallback)
 
-    def get_filter_setting(self, key, fallback=None):
+    def get_filter_setting(self, key: str, fallback: str | None = None) -> str | None:
         """Get a filter setting."""
         return self.config.get('Filters', key, fallback=fallback)
 
-    def show_config(self):
+    def show_config(self) -> None:
         """Display current configuration."""
         print(f"{Colors.HEADER}{Colors.BOLD}=== CURRENT CONFIGURATION ==={Colors.ENDC}")
         print(f"{Colors.OKBLUE}Config file location:{Colors.ENDC} {self.config_file}")
@@ -97,7 +132,7 @@ class StravaConfig:
                 print(f"  {key} = {value}")
             print()
 
-    def edit_config(self):
+    def edit_config(self) -> bool:
         """Open config file in default editor. Returns True on success."""
         if os.name == 'nt':  # Windows
             cmd = ['notepad', self.config_file]
@@ -143,11 +178,11 @@ class StravaConfig:
 
         return True
 
-    def get_chart_width(self):
+    def get_chart_width(self) -> int:
         """Get maximum chart width."""
         raw = self.get_display_setting('max_chart_width', '50')
         try:
-            width = int(raw)
+            width = int(raw or '')
             if width <= 0:
                 raise ValueError("must be positive")
             return width
@@ -158,11 +193,11 @@ class StravaConfig:
             )
             return 50
 
-    def get_recent_limit(self):
+    def get_recent_limit(self) -> int:
         """Get default recent activities limit."""
         raw = self.get_display_setting('default_recent_limit', '10')
         try:
-            limit = int(raw)
+            limit = int(raw or '')
             if limit <= 0:
                 raise ValueError("must be positive")
             return limit
@@ -173,11 +208,11 @@ class StravaConfig:
             )
             return 10
 
-    def get_min_distance(self):
+    def get_min_distance(self) -> float:
         """Get minimum distance filter in meters."""
         raw = self.get_filter_setting('min_distance', '0')
         try:
-            value = float(raw)
+            value = float(raw or '')
             if value < 0:
                 raise ValueError("must be non-negative")
             return value
@@ -188,7 +223,7 @@ class StravaConfig:
             )
             return 0.0
 
-    def get_default_year(self):
+    def get_default_year(self) -> int | None:
         """Get configured default year for monthly stats, or None."""
         raw = (self.get_filter_setting('default_year', '') or '').strip()
         if not raw:
@@ -202,19 +237,19 @@ class StravaConfig:
             )
             return None
 
-    def exclude_trainer(self):
+    def exclude_trainer(self) -> bool:
         """Check if trainer activities should be excluded."""
         return (self.get_filter_setting('exclude_trainer', 'false') or '').strip().lower() == 'true'
 
-    def exclude_commute(self):
+    def exclude_commute(self) -> bool:
         """Check if commute activities should be excluded."""
         return (self.get_filter_setting('exclude_commute', 'false') or '').strip().lower() == 'true'
 
-    def use_colors(self):
+    def use_colors(self) -> bool:
         """Check if colors should be used."""
         return (self.get_display_setting('use_colors', 'true') or '').strip().lower() == 'true'
 
-    def get_date_format(self):
+    def get_date_format(self) -> str:
         """Get configured date display format."""
         fmt = (self.get_display_setting('date_format', '%Y-%m-%d') or '').strip()
         return fmt or '%Y-%m-%d'

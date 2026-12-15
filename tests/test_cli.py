@@ -62,6 +62,7 @@ class TestCLI(unittest.TestCase):
         self.tmp_path = Path(self.tmpdir.name)
         self.env = os.environ.copy()
         self.env["HOME"] = str(self.tmp_path)
+        self.env["XDG_CONFIG_HOME"] = str(self.tmp_path / ".config")
         self.db_path = self.tmp_path / "strava.db"
         _create_sample_db(self.db_path)
 
@@ -81,6 +82,7 @@ class TestCLI(unittest.TestCase):
         res = self._run("--help")
         self.assertEqual(res.returncode, 0)
         self.assertFalse((self.tmp_path / ".strava_visualizer").exists())
+        self.assertFalse((self.tmp_path / ".config" / "strava-visualizer").exists())
 
     def test_recent_argument_validation_and_optional_value(self):
         parser = create_argument_parser()
@@ -94,7 +96,7 @@ class TestCLI(unittest.TestCase):
             self.assertIn("--recent", res.stderr)
 
     def test_default_view_respects_configured_recent_limit(self):
-        cfg = StravaConfig(config_dir=str(self.tmp_path / ".strava_visualizer"))
+        cfg = StravaConfig(config_dir=str(self.tmp_path / ".config" / "strava-visualizer"))
         cfg.config["Display"]["default_recent_limit"] = "3"
         cfg.set_db_path(str(self.db_path))
 
@@ -105,13 +107,24 @@ class TestCLI(unittest.TestCase):
         self.assertNotIn("\033[", res.stdout)
 
     def test_recent_flag_without_value_uses_config_limit(self):
-        cfg = StravaConfig(config_dir=str(self.tmp_path / ".strava_visualizer"))
+        cfg = StravaConfig(config_dir=str(self.tmp_path / ".config" / "strava-visualizer"))
         cfg.config["Display"]["default_recent_limit"] = "4"
         cfg.set_db_path(str(self.db_path))
 
         res = self._run("--recent")
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertIn("RECENT ACTIVITIES (Last 4)", res.stdout)
+
+    def test_custom_config_file_flag(self):
+        custom_ini = self.tmp_path / "my_custom.ini"
+        res_set = self._run("--config-file", str(custom_ini), "--set-db", str(self.db_path))
+        self.assertEqual(res_set.returncode, 0, res_set.stderr)
+        self.assertTrue(custom_ini.is_file())
+        self.assertFalse((self.tmp_path / ".config" / "strava-visualizer").exists())
+
+        res_sum = self._run("--config-file", str(custom_ini), "--summary")
+        self.assertEqual(res_sum.returncode, 0, res_sum.stderr)
+        self.assertIn("Total Activities: 12", res_sum.stdout)
 
     def test_year_without_monthly_or_all_warns(self):
         res = self._run(str(self.db_path), "--summary", "--year", "2024")
@@ -139,7 +152,7 @@ class TestCLI(unittest.TestCase):
 
         good = self._run("--set-db", "strava.db", cwd=self.tmp_path)
         self.assertEqual(good.returncode, 0, good.stderr)
-        cfg = StravaConfig(config_dir=str(self.tmp_path / ".strava_visualizer"))
+        cfg = StravaConfig(config_dir=str(self.tmp_path / ".config" / "strava-visualizer"))
         self.assertEqual(cfg.get_db_path(), str(self.db_path.resolve()))
 
 

@@ -1,39 +1,21 @@
 """Gear statistics visualizer."""
 
+from __future__ import annotations
+
 import sqlite3
-from ..database.filters import build_activity_filters
+from typing import TYPE_CHECKING
+
+from ..database.queries import get_gear_stats
 from ..utils.colors import Colors
 from ..utils.formatters import format_distance, format_duration
 
+if TYPE_CHECKING:
+    from ..config.config_manager import StravaConfig
 
-def show_gear_stats(conn, config=None):
-    """Show statistics by gear (bike)."""
-    cursor = conn.cursor()
 
-    # Get bike names (gracefully handle databases without a bike table)
-    bikes = {}
-    try:
-        cursor.execute("SELECT id, name FROM bike")
-        bikes = {row['id']: row['name'] for row in cursor.fetchall()}
-    except sqlite3.OperationalError:
-        bikes = {}
-
-    where_clause, params = build_activity_filters(
-        config, extra_conditions=["gear_id IS NOT NULL"]
-    )
-
-    cursor.execute(f"""
-        SELECT
-            gear_id,
-            COUNT(*) as count,
-            SUM(distance) as total_distance,
-            SUM(moving_time) as total_time
-        FROM activity{where_clause}
-        GROUP BY gear_id
-        ORDER BY count DESC
-    """, params)
-
-    gear_stats = cursor.fetchall()
+def show_gear_stats(conn: sqlite3.Connection, config: StravaConfig | None = None) -> None:
+    """Render statistics by gear (bike)."""
+    gear_stats = get_gear_stats(conn, config)
 
     print(f"{Colors.HEADER}{Colors.BOLD}=== GEAR STATISTICS ==={Colors.ENDC}")
 
@@ -43,9 +25,9 @@ def show_gear_stats(conn, config=None):
         return
 
     for gear in gear_stats:
-        gear_name = bikes.get(gear['gear_id']) or f"Gear {gear['gear_id']}"
-        distance = format_distance(gear['total_distance'])
-        time = format_duration(gear['total_time'])
+        gear_name = gear["gear_name"] or f"Gear {gear['gear_id']}"
+        distance = format_distance(gear["total_distance"])
+        time = format_duration(gear["total_time"])
 
         print(f"{Colors.OKGREEN}{gear_name}:{Colors.ENDC}")
         print(f"  Activities: {gear['count']}")
