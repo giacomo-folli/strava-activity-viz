@@ -1,33 +1,18 @@
 """Summary statistics visualizer."""
 
+from ..database.filters import build_activity_filters
 from ..utils.colors import Colors
 from ..utils.formatters import format_distance, format_duration, format_elevation
 
 
-def show_activity_summary(conn, config):
+def show_activity_summary(conn, config=None):
     """Get overall activity summary statistics."""
     cursor = conn.cursor()
-    
-    # Apply filters from config
-    filters = []
-    params = []
-    
-    if config.get_filter_setting('exclude_trainer', 'false').lower() == 'true':
-        filters.append("trainer = 0 OR trainer IS NULL")
-    
-    if config.get_filter_setting('exclude_commute', 'false').lower() == 'true':
-        filters.append("commute = 0 OR commute IS NULL")
-    
-    min_distance = float(config.get_filter_setting('min_distance', '0'))
-    if min_distance > 0:
-        filters.append("distance >= ?")
-        params.append(min_distance)
-    
-    where_clause = " WHERE " + " AND ".join(filters) if filters else ""
-    
+    where_clause, params = build_activity_filters(config)
+
     # Basic stats
     cursor.execute(f"""
-        SELECT 
+        SELECT
             COUNT(*) as total_activities,
             SUM(distance) as total_distance,
             SUM(moving_time) as total_moving_time,
@@ -37,9 +22,9 @@ def show_activity_summary(conn, config):
             AVG(moving_time) as avg_moving_time
         FROM activity{where_clause}
     """, params)
-    
+
     stats = cursor.fetchone()
-    
+
     print(f"{Colors.HEADER}{Colors.BOLD}=== STRAVA ACTIVITIES SUMMARY ==={Colors.ENDC}")
     print(f"{Colors.OKBLUE}Total Activities:{Colors.ENDC} {stats['total_activities']}")
     print(f"{Colors.OKBLUE}Total Distance:{Colors.ENDC} {format_distance(stats['total_distance'] or 0)}")

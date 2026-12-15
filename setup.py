@@ -12,7 +12,7 @@ setup(
     description="A CLI tool to visualize Strava activities from a local SQLite database",
     long_description=long_description,
     long_description_content_type="text/markdown",
-    packages=find_packages(),
+    packages=find_packages(include=["strava_visualizer", "strava_visualizer.*"]),
     classifiers=[
         "Development Status :: 4 - Beta",
         "Intended Audience :: End Users/Desktop",
@@ -29,7 +29,7 @@ setup(
     python_requires=">=3.6",
     entry_points={
         "console_scripts": [
-            "strava-visualizer=src.cli.main:main",
+            "strava-visualizer=strava_visualizer.cli.main:main",
         ],
     },
 )
