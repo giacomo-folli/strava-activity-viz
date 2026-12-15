@@ -1,4 +1,4 @@
-"""Shared SQL filter builder for activity queries."""
+"""Shared parameterized SQL WHERE-clause builder for activity queries."""
 
 from __future__ import annotations
 
@@ -13,10 +13,20 @@ def build_activity_filters(
     extra_conditions: Sequence[str] | None = None,
     extra_params: Sequence[Any] | None = None,
 ) -> tuple[str, list[Any]]:
-    """Build a parameterized SQL WHERE clause from config filters and extra conditions.
+    """Build a parameterized SQL WHERE clause from config filters and caller conditions.
+
+    Every predicate is wrapped in parentheses before joining with AND so OR clauses
+    (such as ``trainer = 0 OR trainer IS NULL``) can never leak across AND boundaries
+    due to SQL operator precedence.
+
+    Args:
+        config: Active configuration holding exclude_trainer/exclude_commute/min_distance.
+        extra_conditions: Additional SQL boolean expressions required by a specific query.
+        extra_params: Bind parameter values matching '?' placeholders in extra_conditions.
 
     Returns:
-        (where_clause, params) where where_clause is "" or " WHERE <cond1> AND <cond2> ...".
+        A ``(where_clause, params)`` tuple where ``where_clause`` is either ``""``
+        or ``" WHERE (<c1>) AND (<c2>) ..."``.
     """
     conditions: list[str] = []
     params: list[Any] = []

@@ -1,9 +1,11 @@
-"""Command line argument parsing."""
+"""Command-line argument parser definition and custom type validators."""
 
 from __future__ import annotations
 
 import argparse
 
+# Sentinel distinguishing '--recent' (use configured default limit) from omitting
+# '--recent' altogether (None) or passing an explicit integer '--recent N'.
 USE_CONFIG_DEFAULT = object()
 
 
@@ -19,30 +21,47 @@ def positive_int(value: str) -> int:
 
 
 def create_argument_parser() -> argparse.ArgumentParser:
-    """Create and configure the argument parser."""
-    parser = argparse.ArgumentParser(description="Visualize Strava activities from local database")
-    parser.add_argument("database", nargs='?', help="Path to SQLite database file")
-    parser.add_argument("--summary", action="store_true", help="Show overall summary")
-    parser.add_argument("--types", action="store_true", help="Show activity types breakdown")
-    parser.add_argument("--monthly", action="store_true", help="Show monthly statistics")
-    parser.add_argument("--year", type=int, help="Filter by specific year (use with --monthly or --all)")
+    """Create and configure the CLI argument parser with grouped options."""
+    parser = argparse.ArgumentParser(
+        description="Visualize Strava activities from a local SQLite database"
+    )
     parser.add_argument(
+        "database",
+        nargs="?",
+        help="Path to SQLite database file (optional if configured via --set-db)",
+    )
+
+    viz_group = parser.add_argument_group("visualization options")
+    viz_group.add_argument("--summary", action="store_true", help="Show overall summary")
+    viz_group.add_argument("--types", action="store_true", help="Show activity types breakdown")
+    viz_group.add_argument("--monthly", action="store_true", help="Show monthly statistics")
+    viz_group.add_argument(
+        "--year",
+        type=int,
+        help="Filter monthly stats by a specific year (use with --monthly or --all)",
+    )
+    viz_group.add_argument(
         "--recent",
-        nargs='?',
+        nargs="?",
         const=USE_CONFIG_DEFAULT,
         default=None,
         type=positive_int,
         metavar="N",
         help="Show N recent activities (uses config default if N is omitted)",
     )
-    parser.add_argument("--gear", action="store_true", help="Show gear statistics")
-    parser.add_argument("--records", action="store_true", help="Show personal records")
-    parser.add_argument("--all", action="store_true", help="Show all visualizations")
+    viz_group.add_argument("--gear", action="store_true", help="Show gear statistics")
+    viz_group.add_argument("--records", action="store_true", help="Show personal records")
+    viz_group.add_argument("--all", action="store_true", help="Show all visualizations")
 
-    # Configuration management options
-    parser.add_argument("--config", action="store_true", help="Show current configuration")
-    parser.add_argument("--edit-config", action="store_true", help="Edit configuration file")
-    parser.add_argument("--set-db", type=str, help="Set default database path")
-    parser.add_argument("--config-file", type=str, help="Path to custom configuration file")
+    config_group = parser.add_argument_group("configuration options")
+    config_group.add_argument("--config", action="store_true", help="Show current configuration")
+    config_group.add_argument("--edit-config", action="store_true", help="Edit configuration file")
+    config_group.add_argument("--set-db", type=str, metavar="PATH", help="Set default database path")
+    config_group.add_argument(
+        "--config-file",
+        type=str,
+        metavar="PATH",
+        help="Path to custom configuration file",
+    )
 
     return parser

@@ -1,4 +1,4 @@
-"""Recent activities visualizer."""
+"""Recent activities tabular visualizer."""
 
 from __future__ import annotations
 
@@ -6,17 +6,22 @@ import sqlite3
 from typing import TYPE_CHECKING
 
 from ..database.queries import get_recent_activities
-from ..utils.colors import Colors
 from ..utils.formatters import (
+    DEFAULT_DATE_FORMAT,
     format_date,
     format_distance,
     format_duration,
     format_elevation,
     truncate_text,
 )
+from ._rendering import print_empty_notice, print_section_header
 
 if TYPE_CHECKING:
     from ..config.config_manager import StravaConfig
+
+MAX_ACTIVITY_NAME_LENGTH = 30
+COLUMN_GAP = "  "
+_TABLE_HEADERS = ("Date", "Type", "Distance", "Time", "Elevation", "Name")
 
 
 def show_recent_activities(
@@ -24,18 +29,15 @@ def show_recent_activities(
     limit: int = 10,
     config: StravaConfig | None = None,
 ) -> None:
-    """Render recent activities in a dynamically aligned table."""
+    """Render the most recent activities in a dynamically aligned terminal table."""
     activities = get_recent_activities(conn, limit, config)
 
-    print(f"{Colors.HEADER}{Colors.BOLD}=== RECENT ACTIVITIES (Last {limit}) ==={Colors.ENDC}")
-
+    print_section_header(f"RECENT ACTIVITIES (Last {limit})")
     if not activities:
-        print(f"{Colors.WARNING}No activities found.{Colors.ENDC}")
-        print()
+        print_empty_notice("No activities found.")
         return
 
-    date_format = config.get_date_format() if config else "%Y-%m-%d"
-    headers = ("Date", "Type", "Distance", "Time", "Elevation", "Name")
+    date_format = config.get_date_format() if config else DEFAULT_DATE_FORMAT
 
     formatted_rows = [
         (
@@ -44,25 +46,30 @@ def show_recent_activities(
             format_distance(activity["distance"]),
             format_duration(activity["moving_time"]),
             format_elevation(activity["total_elevation_gain"]),
-            truncate_text(activity["name"] or "Unnamed Activity", 30),
+            truncate_text(activity["name"] or "Unnamed Activity", MAX_ACTIVITY_NAME_LENGTH),
         )
         for activity in activities
     ]
 
-    widths = [
-        max(len(headers[col]), *(len(row[col]) for row in formatted_rows))
-        for col in range(len(headers) - 1)
+    # Measure every column except the trailing 'Name' column so we never emit
+    # unnecessary trailing whitespace at the end of terminal lines.
+    fixed_col_widths = [
+        max(len(_TABLE_HEADERS[col]), *(len(row[col]) for row in formatted_rows))
+        for col in range(len(_TABLE_HEADERS) - 1)
     ]
 
     def _format_row(cols: tuple[str, ...]) -> str:
-        fixed = "  ".join(f"{cols[i]:<{widths[i]}}" for i in range(len(widths)))
-        return f"{fixed}  {cols[-1]}"
+        aligned_prefix = COLUMN_GAP.join(
+            f"{cols[i]:<{fixed_col_widths[i]}}" for i in range(len(fixed_col_widths))
+        )
+        return f"{aligned_prefix}{COLUMN_GAP}{cols[-1]}"
 
-    header_line = _format_row(headers)
-    max_row_width = max(len(header_line), *(len(_format_row(row)) for row in formatted_rows))
+    header_line = _format_row(_TABLE_HEADERS)
+    rendered_rows = [_format_row(row) for row in formatted_rows]
+    separator_width = max(len(header_line), *(len(line) for line in rendered_rows))
 
     print(header_line)
-    print("-" * max_row_width)
-    for row in formatted_rows:
-        print(_format_row(row))
+    print("-" * separator_width)
+    for line in rendered_rows:
+        print(line)
     print()

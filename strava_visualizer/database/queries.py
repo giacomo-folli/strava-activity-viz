@@ -1,4 +1,9 @@
-"""Read-only SQL query functions decoupled from terminal rendering."""
+"""Read-only SQL query functions decoupled from terminal rendering.
+
+All queries target the ``strava-offline`` SQLite schema (``activity`` table plus an
+optional ``bike`` table) and apply configured activity filters consistently via
+``build_activity_filters()``.
+"""
 
 from __future__ import annotations
 
@@ -10,12 +15,29 @@ from .filters import build_activity_filters
 if TYPE_CHECKING:
     from ..config.config_manager import StravaConfig
 
+_EMPTY_SUMMARY: dict[str, Any] = {
+    "total_activities": 0,
+    "total_distance": None,
+    "total_moving_time": None,
+    "total_elapsed_time": None,
+    "total_elevation": None,
+    "avg_distance": None,
+    "avg_moving_time": None,
+}
+
+# Mapping of output record key -> activity column maximized for that personal record.
+_PERSONAL_RECORD_COLUMNS: dict[str, str] = {
+    "longest_distance": "distance",
+    "longest_time": "moving_time",
+    "highest_elevation": "total_elevation_gain",
+}
+
 
 def get_activity_summary(
     conn: sqlite3.Connection,
     config: StravaConfig | None = None,
 ) -> dict[str, Any]:
-    """Fetch aggregate activity summary statistics."""
+    """Fetch aggregate totals and averages across all matching activities."""
     where_clause, params = build_activity_filters(config)
     row = conn.execute(
         f"""
@@ -31,22 +53,14 @@ def get_activity_summary(
         """,
         params,
     ).fetchone()
-    return dict(row) if row is not None else {
-        "total_activities": 0,
-        "total_distance": None,
-        "total_moving_time": None,
-        "total_elapsed_time": None,
-        "total_elevation": None,
-        "avg_distance": None,
-        "avg_moving_time": None,
-    }
+    return dict(row) if row is not None else dict(_EMPTY_SUMMARY)
 
 
 def get_activity_types(
     conn: sqlite3.Connection,
     config: StravaConfig | None = None,
 ) -> list[dict[str, Any]]:
-    """Fetch activity counts, distances, and times grouped by type."""
+    """Fetch activity counts, distances, and moving times grouped by activity type."""
     where_clause, params = build_activity_filters(
         config, extra_conditions=["type IS NOT NULL"]
     )
@@ -71,7 +85,7 @@ def get_monthly_stats(
     year: int | None = None,
     config: StravaConfig | None = None,
 ) -> list[dict[str, Any]]:
-    """Fetch monthly activity counts, distances, and moving times."""
+    """Fetch chronological YYYY-MM activity counts, distances, and moving times."""
     extra_conditions = ["start_date IS NOT NULL"]
     extra_params: list[Any] = []
     if year is not None:
@@ -102,7 +116,7 @@ def get_recent_activities(
     limit: int = 10,
     config: StravaConfig | None = None,
 ) -> list[dict[str, Any]]:
-    """Fetch the most recent activities ordered by start_date descending."""
+    """Fetch up to ``limit`` most recent activities ordered newest-first."""
     where_clause, params = build_activity_filters(config)
     params.append(limit)
     rows = conn.execute(
@@ -127,7 +141,7 @@ def get_gear_stats(
     conn: sqlite3.Connection,
     config: StravaConfig | None = None,
 ) -> list[dict[str, Any]]:
-    """Fetch activity statistics grouped by gear using a LEFT JOIN against bike."""
+    """Fetch activity statistics grouped by gear_id, joining bike names when available."""
     where_clause, params = build_activity_filters(
         config, extra_conditions=["activity.gear_id IS NOT NULL"]
     )
@@ -148,7 +162,8 @@ def get_gear_stats(
             params,
         ).fetchall()
     except sqlite3.OperationalError:
-        # Gracefully support databases without a bike table
+        # Some exports only create the 'activity' table without a separate 'bike' table;
+        # fall back to grouping by gear_id alone so the caller can display 'Gear <id>'.
         fallback_where, fallback_params = build_activity_filters(
             config, extra_conditions=["gear_id IS NOT NULL"]
         )
@@ -173,14 +188,9 @@ def get_personal_records(
     conn: sqlite3.Connection,
     config: StravaConfig | None = None,
 ) -> dict[str, dict[str, Any] | None]:
-    """Fetch personal record activities for distance, moving time, and elevation gain."""
-    record_queries = {
-        "longest_distance": ("distance", "distance"),
-        "longest_time": ("moving_time", "moving_time"),
-        "highest_elevation": ("total_elevation_gain", "total_elevation_gain"),
-    }
+    """Fetch the top single activity for distance, moving time, and elevation gain."""
     records: dict[str, dict[str, Any] | None] = {}
-    for key, (column, order_col) in record_queries.items():
+    for key, column in _PERSONAL_RECORD_COLUMNS.items():
         where_clause, params = build_activity_filters(
             config, extra_conditions=[f"{column} IS NOT NULL"]
         )
@@ -188,7 +198,7 @@ def get_personal_records(
             f"""
             SELECT name, type, {column}, start_date
             FROM activity{where_clause}
-            ORDER BY {order_col} DESC
+            ORDER BY {column} DESC
             LIMIT 1
             """,
             params,

@@ -1,4 +1,4 @@
-"""Gear statistics visualizer."""
+"""Gear and bike statistics visualizer."""
 
 from __future__ import annotations
 
@@ -8,20 +8,19 @@ from typing import TYPE_CHECKING
 from ..database.queries import get_gear_stats
 from ..utils.colors import Colors
 from ..utils.formatters import format_distance, format_duration
+from ._rendering import print_empty_notice, print_section_header
 
 if TYPE_CHECKING:
     from ..config.config_manager import StravaConfig
 
 
 def show_gear_stats(conn: sqlite3.Connection, config: StravaConfig | None = None) -> None:
-    """Render statistics by gear (bike)."""
+    """Render activity count, total distance, and moving time grouped by gear."""
     gear_stats = get_gear_stats(conn, config)
 
-    print(f"{Colors.HEADER}{Colors.BOLD}=== GEAR STATISTICS ==={Colors.ENDC}")
-
+    print_section_header("GEAR STATISTICS")
     if not gear_stats:
-        print(f"{Colors.WARNING}No gear data found.{Colors.ENDC}")
-        print()
+        print_empty_notice("No gear data found.")
         return
 
     for gear in gear_stats:

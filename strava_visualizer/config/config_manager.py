@@ -1,4 +1,10 @@
-"""Configuration management for Strava Visualizer."""
+"""Configuration management for Strava Visualizer.
+
+Handles locating, loading, validating, and editing the INI configuration file.
+Default locations follow XDG Base Directory conventions on POSIX systems and
+%APPDATA% on Windows, while preserving backwards compatibility with legacy
+~/.strava_visualizer/config.ini files.
+"""
 
 from __future__ import annotations
 
@@ -8,20 +14,40 @@ from pathlib import Path
 import shlex
 import subprocess
 import sys
+from typing import Callable, TypeVar
 
 from ..utils.colors import Colors
 
+# Named defaults shared between initial config creation and fallback getters.
+DEFAULT_CONFIG_DIR_NAME = "strava-visualizer"
+LEGACY_CONFIG_DIR_NAME = ".strava_visualizer"
+CONFIG_FILENAME = "config.ini"
+
+DEFAULT_CHART_WIDTH = 50
+DEFAULT_RECENT_LIMIT = 10
+DEFAULT_MIN_DISTANCE = 0.0
+DEFAULT_DATE_FORMAT = "%Y-%m-%d"
+DEFAULT_POSIX_EDITOR = "nano"
+
+_T = TypeVar("_T", int, float)
+
 
 def resolve_default_config_file() -> str:
-    """Resolve the default config.ini path using XDG conventions with legacy fallback."""
-    if os.name == 'nt':
-        base = Path(os.environ.get('APPDATA') or Path.home())
-    else:
-        xdg = os.environ.get('XDG_CONFIG_HOME', '').strip()
-        base = Path(xdg).expanduser() if xdg else Path.home() / '.config'
+    """Resolve the default config.ini path using XDG conventions with legacy fallback.
 
-    xdg_config = base / 'strava-visualizer' / 'config.ini'
-    legacy_config = Path.home() / '.strava_visualizer' / 'config.ini'
+    Resolution priority:
+        1. Platform-standard XDG / %APPDATA% config file if it already exists.
+        2. Legacy ~/.strava_visualizer/config.ini if it exists (preserves older setups).
+        3. Platform-standard XDG / %APPDATA% path for brand-new installations.
+    """
+    if os.name == "nt":
+        base = Path(os.environ.get("APPDATA") or Path.home())
+    else:
+        xdg_home = os.environ.get("XDG_CONFIG_HOME", "").strip()
+        base = Path(xdg_home).expanduser() if xdg_home else Path.home() / ".config"
+
+    xdg_config = base / DEFAULT_CONFIG_DIR_NAME / CONFIG_FILENAME
+    legacy_config = Path.home() / LEGACY_CONFIG_DIR_NAME / CONFIG_FILENAME
 
     if xdg_config.exists():
         return str(xdg_config)
@@ -31,13 +57,19 @@ def resolve_default_config_file() -> str:
 
 
 class StravaConfig:
-    """Manages configuration settings for the Strava Visualizer."""
+    """Manages reading, validating, and persisting Strava Visualizer settings."""
 
     def __init__(
         self,
         config_dir: str | Path | None = None,
         config_file: str | Path | None = None,
     ) -> None:
+        """Initialize configuration from an explicit file, directory, or default path.
+
+        Args:
+            config_dir: Directory containing config.ini (used mainly by tests).
+            config_file: Explicit path to a custom INI file (takes precedence over config_dir).
+        """
         if config_file is not None:
             resolved_file = Path(config_file).expanduser().resolve()
             self.config_file = str(resolved_file)
@@ -45,25 +77,26 @@ class StravaConfig:
         elif config_dir is not None:
             resolved_dir = Path(config_dir).expanduser()
             self.config_dir = str(resolved_dir)
-            self.config_file = str(resolved_dir / "config.ini")
+            self.config_file = str(resolved_dir / CONFIG_FILENAME)
         else:
             self.config_file = resolve_default_config_file()
             self.config_dir = str(Path(self.config_file).parent)
 
+        # Disable % interpolation so strftime tokens like '%Y-%m-%d' are read literally.
         self.config = configparser.ConfigParser(interpolation=None)
         self.load_config()
 
     def ensure_config_dir(self) -> None:
-        """Ensure the config directory exists."""
+        """Create the parent configuration directory if it does not already exist."""
         os.makedirs(self.config_dir, exist_ok=True)
 
     def load_config(self) -> None:
-        """Load configuration from file or create default."""
+        """Load configuration from disk, or generate a default config file if missing."""
         self.ensure_config_dir()
 
         if os.path.exists(self.config_file):
             try:
-                self.config.read(self.config_file, encoding='utf-8')
+                self.config.read(self.config_file, encoding="utf-8")
             except configparser.Error as e:
                 print(
                     f"{Colors.FAIL}Error: Failed to parse config file '{self.config_file}': {e}{Colors.ENDC}",
@@ -74,54 +107,86 @@ class StravaConfig:
             self.create_default_config()
 
     def create_default_config(self) -> None:
-        """Create default configuration file."""
-        self.config['Database'] = {
-            'path': '',
+        """Populate default sections/values and write them to disk."""
+        self.config["Database"] = {
+            "path": "",
         }
-
-        self.config['Display'] = {
-            'max_chart_width': '50',
-            'default_recent_limit': '10',
-            'use_colors': 'true',
-            'date_format': '%Y-%m-%d',
+        self.config["Display"] = {
+            "max_chart_width": str(DEFAULT_CHART_WIDTH),
+            "default_recent_limit": str(DEFAULT_RECENT_LIMIT),
+            "use_colors": "true",
+            "date_format": DEFAULT_DATE_FORMAT,
         }
-
-        self.config['Filters'] = {
-            'default_year': '',
-            'exclude_trainer': 'false',
-            'exclude_commute': 'false',
-            'min_distance': '0',
+        self.config["Filters"] = {
+            "default_year": "",
+            "exclude_trainer": "false",
+            "exclude_commute": "false",
+            "min_distance": "0",
         }
-
         self.save_config()
 
     def save_config(self) -> None:
-        """Save configuration to file."""
+        """Persist the current in-memory configuration to disk."""
         self.ensure_config_dir()
-        with open(self.config_file, 'w', encoding='utf-8') as f:
+        with open(self.config_file, "w", encoding="utf-8") as f:
             self.config.write(f)
 
     def get_db_path(self) -> str:
-        """Get the configured database path."""
-        return self.config.get('Database', 'path', fallback='').strip()
+        """Return the configured default database path (empty string if unset)."""
+        return self.config.get("Database", "path", fallback="").strip()
 
     def set_db_path(self, path: str) -> None:
-        """Set the database path."""
-        if not self.config.has_section('Database'):
-            self.config.add_section('Database')
-        self.config.set('Database', 'path', path)
+        """Update and persist the default database path."""
+        # Guard against hand-edited config files where [Database] was removed.
+        if not self.config.has_section("Database"):
+            self.config.add_section("Database")
+        self.config.set("Database", "path", path)
         self.save_config()
 
     def get_display_setting(self, key: str, fallback: str | None = None) -> str | None:
-        """Get a display setting."""
-        return self.config.get('Display', key, fallback=fallback)
+        """Read a raw string setting from the [Display] section."""
+        return self.config.get("Display", key, fallback=fallback)
 
     def get_filter_setting(self, key: str, fallback: str | None = None) -> str | None:
-        """Get a filter setting."""
-        return self.config.get('Filters', key, fallback=fallback)
+        """Read a raw string setting from the [Filters] section."""
+        return self.config.get("Filters", key, fallback=fallback)
+
+    def _get_bool_setting(self, section: str, key: str, default: bool) -> bool:
+        """Read a case-insensitive boolean flag ('true' vs everything else)."""
+        fallback = "true" if default else "false"
+        raw = self.config.get(section, key, fallback=fallback)
+        return (raw or "").strip().lower() == "true"
+
+    def _parse_numeric_setting(
+        self,
+        section: str,
+        key: str,
+        parser: Callable[[str], _T],
+        default: _T,
+        *,
+        min_value: float | None = None,
+        strict_min: bool = False,
+    ) -> _T:
+        """Parse and range-check a numeric INI value, warning and falling back on error."""
+        raw = self.config.get(section, key, fallback=str(default))
+        try:
+            value = parser((raw or "").strip())
+            if min_value is not None:
+                too_small = value <= min_value if strict_min else value < min_value
+                if too_small:
+                    raise ValueError("value out of allowed range")
+            return value
+        except (TypeError, ValueError):
+            default_display = int(default) if isinstance(default, float) and default.is_integer() else default
+            print(
+                f"{Colors.WARNING}Warning: Invalid {key} '{raw}' in config; "
+                f"using default {default_display}.{Colors.ENDC}",
+                file=sys.stderr,
+            )
+            return default
 
     def show_config(self) -> None:
-        """Display current configuration."""
+        """Print the config file location and all current sections/keys to stdout."""
         print(f"{Colors.HEADER}{Colors.BOLD}=== CURRENT CONFIGURATION ==={Colors.ENDC}")
         print(f"{Colors.OKBLUE}Config file location:{Colors.ENDC} {self.config_file}")
         print()
@@ -132,25 +197,35 @@ class StravaConfig:
                 print(f"  {key} = {value}")
             print()
 
-    def edit_config(self) -> bool:
-        """Open config file in default editor. Returns True on success."""
-        if os.name == 'nt':  # Windows
-            cmd = ['notepad', self.config_file]
-        elif os.name == 'posix':  # Unix/Linux/macOS
-            editor = os.environ.get('EDITOR', '').strip() or 'nano'
+    def _build_editor_command(self) -> list[str] | None:
+        """Build an argument list for the user's preferred editor without invoking a shell."""
+        if os.name == "nt":
+            return ["notepad", self.config_file]
+
+        if os.name == "posix":
+            editor = os.environ.get("EDITOR", "").strip() or DEFAULT_POSIX_EDITOR
             try:
+                # Split $EDITOR safely (supports flags like 'code --wait') without shell execution.
                 editor_args = shlex.split(editor)
             except ValueError as e:
                 print(
                     f"{Colors.FAIL}Error: Invalid EDITOR value '{editor}': {e}{Colors.ENDC}",
                     file=sys.stderr,
                 )
-                return False
-            if not editor_args:
-                editor_args = ['nano']
-            cmd = editor_args + [self.config_file]
-        else:
-            print(f"{Colors.WARNING}Please edit the config file manually: {self.config_file}{Colors.ENDC}")
+                return None
+            return (editor_args or [DEFAULT_POSIX_EDITOR]) + [self.config_file]
+
+        print(f"{Colors.WARNING}Please edit the config file manually: {self.config_file}{Colors.ENDC}")
+        return None
+
+    def edit_config(self) -> bool:
+        """Open the configuration file in the user's editor.
+
+        Returns:
+            True if the editor ran and exited with status 0, False otherwise.
+        """
+        cmd = self._build_editor_command()
+        if cmd is None:
             return False
 
         try:
@@ -179,53 +254,26 @@ class StravaConfig:
         return True
 
     def get_chart_width(self) -> int:
-        """Get maximum chart width."""
-        raw = self.get_display_setting('max_chart_width', '50')
-        try:
-            width = int(raw or '')
-            if width <= 0:
-                raise ValueError("must be positive")
-            return width
-        except (TypeError, ValueError):
-            print(
-                f"{Colors.WARNING}Warning: Invalid max_chart_width '{raw}' in config; using default 50.{Colors.ENDC}",
-                file=sys.stderr,
-            )
-            return 50
+        """Return the configured max bar-chart width (> 0), or DEFAULT_CHART_WIDTH."""
+        return self._parse_numeric_setting(
+            "Display", "max_chart_width", int, DEFAULT_CHART_WIDTH, min_value=0, strict_min=True
+        )
 
     def get_recent_limit(self) -> int:
-        """Get default recent activities limit."""
-        raw = self.get_display_setting('default_recent_limit', '10')
-        try:
-            limit = int(raw or '')
-            if limit <= 0:
-                raise ValueError("must be positive")
-            return limit
-        except (TypeError, ValueError):
-            print(
-                f"{Colors.WARNING}Warning: Invalid default_recent_limit '{raw}' in config; using default 10.{Colors.ENDC}",
-                file=sys.stderr,
-            )
-            return 10
+        """Return the configured default recent-activity count (> 0), or DEFAULT_RECENT_LIMIT."""
+        return self._parse_numeric_setting(
+            "Display", "default_recent_limit", int, DEFAULT_RECENT_LIMIT, min_value=0, strict_min=True
+        )
 
     def get_min_distance(self) -> float:
-        """Get minimum distance filter in meters."""
-        raw = self.get_filter_setting('min_distance', '0')
-        try:
-            value = float(raw or '')
-            if value < 0:
-                raise ValueError("must be non-negative")
-            return value
-        except (TypeError, ValueError):
-            print(
-                f"{Colors.WARNING}Warning: Invalid min_distance '{raw}' in config; using default 0.{Colors.ENDC}",
-                file=sys.stderr,
-            )
-            return 0.0
+        """Return the configured minimum activity distance in meters (>= 0)."""
+        return self._parse_numeric_setting(
+            "Filters", "min_distance", float, DEFAULT_MIN_DISTANCE, min_value=0.0
+        )
 
     def get_default_year(self) -> int | None:
-        """Get configured default year for monthly stats, or None."""
-        raw = (self.get_filter_setting('default_year', '') or '').strip()
+        """Return the configured default year for monthly stats, or None if unset/invalid."""
+        raw = (self.get_filter_setting("default_year", "") or "").strip()
         if not raw:
             return None
         try:
@@ -238,18 +286,18 @@ class StravaConfig:
             return None
 
     def exclude_trainer(self) -> bool:
-        """Check if trainer activities should be excluded."""
-        return (self.get_filter_setting('exclude_trainer', 'false') or '').strip().lower() == 'true'
+        """Return True when indoor/trainer activities should be filtered out."""
+        return self._get_bool_setting("Filters", "exclude_trainer", default=False)
 
     def exclude_commute(self) -> bool:
-        """Check if commute activities should be excluded."""
-        return (self.get_filter_setting('exclude_commute', 'false') or '').strip().lower() == 'true'
+        """Return True when commute activities should be filtered out."""
+        return self._get_bool_setting("Filters", "exclude_commute", default=False)
 
     def use_colors(self) -> bool:
-        """Check if colors should be used."""
-        return (self.get_display_setting('use_colors', 'true') or '').strip().lower() == 'true'
+        """Return True when ANSI terminal colors are enabled in config."""
+        return self._get_bool_setting("Display", "use_colors", default=True)
 
     def get_date_format(self) -> str:
-        """Get configured date display format."""
-        fmt = (self.get_display_setting('date_format', '%Y-%m-%d') or '').strip()
-        return fmt or '%Y-%m-%d'
+        """Return the configured strftime date format, defaulting to '%Y-%m-%d'."""
+        fmt = (self.get_display_setting("date_format", DEFAULT_DATE_FORMAT) or "").strip()
+        return fmt or DEFAULT_DATE_FORMAT

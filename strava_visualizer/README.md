@@ -24,6 +24,7 @@ strava_visualizer/
 │   └── formatters.py        # Data formatting, truncation, and bar charts
 ├── visualizers/             # Terminal presentation modules
 │   ├── __init__.py          # Re-exports all visualizers
+│   ├── _rendering.py        # Shared header, empty-state, and bar-chart helpers
 │   ├── activity_types.py    # Activity type breakdown charts
 │   ├── gear_stats.py        # Gear/equipment statistics
 │   ├── monthly_stats.py     # Monthly activity statistics
