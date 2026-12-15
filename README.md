@@ -1,6 +1,6 @@
 # Strava Activities Visualizer
 
-A modular Python CLI tool to visualize Strava activities from a local SQLite database in the terminal. Built with a clean, extensible architecture using only the Python standard library.
+A modular Python CLI tool to visualize Strava activities from a local SQLite database in the terminal. Managed with [`uv`](https://docs.astral.sh/uv/) and built using only the Python standard library.
 
 ## Features
 
@@ -19,33 +19,54 @@ A modular Python CLI tool to visualize Strava activities from a local SQLite dat
 
 ```
 strava-activity-viz/
-├── main.py                      # Direct entry point script
-├── pyproject.toml               # Package metadata and console script definition
-├── strava_visualizer/           # Main source package
-│   ├── cli/                     # Command-line interface
-│   │   ├── main.py              # Main application logic
-│   │   └── argument_parser.py   # CLI argument parsing
-│   ├── config/                  # Configuration management
-│   │   └── config_manager.py    # Settings and config file handling
-│   ├── database/                # Database operations
-│   │   ├── connection.py        # Read-only SQLite connection utilities
-│   │   ├── filters.py           # Shared SQL filter builder
-│   │   └── queries.py           # Decoupled SQL query functions
-│   ├── utils/                   # Utility functions
-│   │   ├── colors.py            # Terminal color definitions & TTY/NO_COLOR handling
-│   │   └── formatters.py        # Data formatting & ASCII bar chart utilities
-│   └── visualizers/             # Data visualization modules
-│       ├── __init__.py          # Package exports
-│       ├── summary.py           # Activity summary statistics
-│       ├── activity_types.py    # Activity type breakdown
-│       ├── monthly_stats.py     # Monthly statistics
-│       ├── recent_activities.py # Recent activities list
-│       ├── gear_stats.py        # Gear/bike statistics
-│       └── personal_records.py  # Personal records
-├── tests/                       # Automated unittest suite
-├── config_sample.ini            # Sample configuration file
-├── db-schema.md                 # Database schema documentation
-└── requirements.txt             # Dependencies note (stdlib only)
+├── pyproject.toml                   # Project metadata, uv_build config, and CLI entrypoint
+├── uv.lock                          # Reproducible lockfile managed by uv
+├── .python-version                  # Default Python version for uv
+├── src/
+│   └── strava_visualizer/           # Main source package (src layout)
+│       ├── __init__.py              # Package exports & version
+│       ├── __main__.py              # `python -m strava_visualizer` entrypoint
+│       ├── cli/                     # Command-line interface
+│       │   ├── main.py              # Main application orchestration
+│       │   └── argument_parser.py   # CLI argument parsing & validation
+│       ├── config/                  # Configuration management
+│       │   └── config_manager.py    # XDG config loading, saving, and validation
+│       ├── database/                # Database operations
+│       │   ├── connection.py        # Read-only SQLite connection utilities
+│       │   ├── filters.py           # Shared parameterized SQL filter builder
+│       │   └── queries.py           # Decoupled SQL query functions
+│       ├── utils/                   # Utility functions
+│       │   ├── colors.py            # Terminal color definitions & TTY/NO_COLOR handling
+│       │   └── formatters.py        # Data formatting & ASCII bar chart utilities
+│       └── visualizers/             # Data visualization modules
+│           ├── __init__.py          # Package exports
+│           ├── _rendering.py        # Shared header, empty-state, and bar-chart helpers
+│           ├── summary.py           # Activity summary statistics
+│           ├── activity_types.py    # Activity type breakdown
+│           ├── monthly_stats.py     # Monthly statistics
+│           ├── recent_activities.py # Recent activities list
+│           ├── gear_stats.py        # Gear/bike statistics
+│           └── personal_records.py  # Personal records
+├── tests/                           # Automated unittest suite
+├── config_sample.ini                # Sample configuration file
+└── db-schema.md                     # Database schema documentation
+```
+
+## Quick Start with `uv`
+
+```bash
+# Run directly inside the project (uv creates .venv and installs automatically)
+uv run strava-visualizer --help
+
+# Set your default Strava SQLite database path
+uv run strava-visualizer --set-db /path/to/your/strava.db
+
+# Show summary and recent activities
+uv run strava-visualizer
+
+# Install globally as a CLI tool on your PATH
+uv tool install .
+strava-visualizer --all
 ```
 
 ## Database Schema
@@ -86,16 +107,16 @@ The configuration file is stored at `$XDG_CONFIG_HOME/strava-visualizer/config.i
 
 ```bash
 # Set default database path (so you don't need to specify it every time)
-python main.py --set-db /path/to/your/strava.db
+uv run strava-visualizer --set-db /path/to/your/strava.db
 
 # View current configuration
-python main.py --config
+uv run strava-visualizer --config
 
 # Edit configuration file in your default editor
-python main.py --edit-config
+uv run strava-visualizer --edit-config
 
 # Use a custom configuration file
-python main.py --config-file /path/to/custom.ini --summary
+uv run strava-visualizer --config-file /path/to/custom.ini --summary
 ```
 
 ### Configuration Options
@@ -121,44 +142,44 @@ python main.py --config-file /path/to/custom.ini --summary
 
 ```bash
 # Show default summary and recent activities (using configured database)
-python main.py
+uv run strava-visualizer
 
 # Show default summary with specific database
-python main.py /path/to/your/strava.db
+uv run strava-visualizer /path/to/your/strava.db
 
 # Show all visualizations
-python main.py --all
+uv run strava-visualizer --all
 ```
 
 ### Specific Visualizations
 
 ```bash
 # Show overall summary
-python main.py /path/to/your/strava.db --summary
+uv run strava-visualizer /path/to/your/strava.db --summary
 
 # Show activity types breakdown
-python main.py /path/to/your/strava.db --types
+uv run strava-visualizer /path/to/your/strava.db --types
 
 # Show monthly statistics
-python main.py /path/to/your/strava.db --monthly
+uv run strava-visualizer /path/to/your/strava.db --monthly
 
 # Show monthly statistics for specific year
-python main.py /path/to/your/strava.db --monthly --year 2023
+uv run strava-visualizer /path/to/your/strava.db --monthly --year 2023
 
 # Show recent activities (uses config default if N is omitted)
-python main.py /path/to/your/strava.db --recent
-python main.py /path/to/your/strava.db --recent 20
+uv run strava-visualizer /path/to/your/strava.db --recent
+uv run strava-visualizer /path/to/your/strava.db --recent 20
 
 # Show gear statistics
-python main.py /path/to/your/strava.db --gear
+uv run strava-visualizer /path/to/your/strava.db --gear
 
 # Show personal records
-python main.py /path/to/your/strava.db --records
+uv run strava-visualizer /path/to/your/strava.db --records
 ```
 
 ### Command Line Options
 
-**Data Visualization:**
+**Visualization Options:**
 - `database`: Path to SQLite database file (optional if configured)
 - `--summary`: Show overall summary statistics
 - `--types`: Show activity types breakdown with bar charts
@@ -169,7 +190,7 @@ python main.py /path/to/your/strava.db --records
 - `--records`: Show personal records
 - `--all`: Show all visualizations
 
-**Configuration Management:**
+**Configuration Options:**
 - `--config`: Show current configuration settings
 - `--edit-config`: Open configuration file in default editor
 - `--set-db PATH`: Set default database path
@@ -203,38 +224,18 @@ Date        Type  Distance  Time        Elevation  Name
 2024-01-13  Ride  67.89 km  2h 18m 45s  892 m      Weekend Long Ride
 ```
 
-## Installation
-
-### Option 1: Direct Usage
-1. Clone or download the repository
-2. Run directly with Python 3:
-   ```bash
-   python main.py your_database.db
-   ```
-
-### Option 2: Package Installation
-1. Clone the repository
-2. Install as a package:
-   ```bash
-   pip install -e .
-   ```
-3. Use the installed command:
-   ```bash
-   strava-visualizer your_database.db
-   ```
-
 ## Testing
 
-Run the built-in test suite (no external test runner required):
+Run the built-in test suite with `uv`:
 
 ```bash
-python -m unittest discover -s tests -v
+uv run python -m unittest discover -s tests -v
 ```
 
 ## Requirements
 
-- Python 3.9+
-- No external runtime dependencies (uses only Python standard library)
+- [`uv`](https://docs.astral.sh/uv/) (manages Python 3.9+ and the virtual environment automatically)
+- No external runtime dependencies (uses only the Python standard library)
 - SQLite database with Strava activity data
 
 ## Data Format Notes

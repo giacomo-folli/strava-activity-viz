@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import os
+import sys
 
 # Sentinel distinguishing '--recent' (use configured default limit) from omitting
 # '--recent' altogether (None) or passing an explicit integer '--recent N'.
@@ -22,8 +24,10 @@ def positive_int(value: str) -> int:
 
 def create_argument_parser() -> argparse.ArgumentParser:
     """Create and configure the CLI argument parser with grouped options."""
+    prog = "python -m strava_visualizer" if os.path.basename(sys.argv[0]) == "__main__.py" else None
     parser = argparse.ArgumentParser(
-        description="Visualize Strava activities from a local SQLite database"
+        prog=prog,
+        description="Visualize Strava activities from a local SQLite database",
     )
     parser.add_argument(
         "database",

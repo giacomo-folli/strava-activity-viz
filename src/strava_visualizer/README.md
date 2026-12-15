@@ -1,11 +1,13 @@
 # Strava Visualizer Source Code Structure
 
-This directory contains the `strava_visualizer` Python package.
+This directory contains the `strava_visualizer` Python package (in the standard `src/` layout for `uv_build`).
 
 ## Directory Structure
 
 ```
-strava_visualizer/
+src/strava_visualizer/
+├── __init__.py              # Package exports & version
+├── __main__.py              # Module entrypoint (`python -m strava_visualizer`)
 ├── cli/                     # Command-line interface components
 │   ├── __init__.py
 │   ├── argument_parser.py   # Command-line argument parsing & validation

@@ -12,7 +12,6 @@ from strava_visualizer.cli.argument_parser import USE_CONFIG_DEFAULT, create_arg
 from strava_visualizer.config.config_manager import StravaConfig
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-MAIN_SCRIPT = REPO_ROOT / "main.py"
 
 
 def _create_sample_db(path: Path, count: int = 12):
@@ -71,7 +70,7 @@ class TestCLI(unittest.TestCase):
 
     def _run(self, *args, cwd=None):
         return subprocess.run(
-            [sys.executable, str(MAIN_SCRIPT), *args],
+            [sys.executable, "-m", "strava_visualizer", *args],
             cwd=str(cwd or REPO_ROOT),
             capture_output=True,
             text=True,
@@ -142,7 +141,8 @@ class TestCLI(unittest.TestCase):
         self.assertEqual(res.returncode, 1)
         self.assertEqual(res.stdout, "")
         self.assertIn("No database path specified", res.stderr)
-        self.assertIn("main.py", res.stderr)
+        self.assertIn("python -m strava_visualizer", res.stderr)
+        self.assertNotIn("__main__.py", res.stderr)
         self.assertNotIn("strava_visualizer.py", res.stderr)
 
     def test_set_db_rejects_directory_and_resolves_relative_path(self):

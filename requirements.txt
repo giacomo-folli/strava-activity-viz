@@ -1,2 +1,0 @@
-# No external runtime dependencies required.
-# This tool uses only the Python 3.9+ standard library.
