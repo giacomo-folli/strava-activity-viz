@@ -490,6 +490,127 @@ class TestStravaExportImport(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_import_italian_localized_csv_with_curly_apostrophes_and_dates(self):
+        csv_text = (
+            "ID attività,Data dell’attività,Nome attività,Tipo attività,Descrizione dell’attività,"
+            "Tempo trascorso,Distanza,Frequenza cardiaca massima,Sforzo relativo,Tragitto pendolare,"
+            "Nota privata sulle attività,Attrezzatura attività,Nome del file,Peso dell’atleta,Peso della bici,"
+            "Tempo trascorso,Tempo in movimento,Distanza,Dislivello positivo,Tragitto pendolare,Bicicletta\n"
+            '21105084419,"24 ott 2026, 09:28:52",Corsa mattutina,Corsa,,2525,"5,41",,,false,,ASICS GT-2000,activities/21105084419.gpx,,,2525.0,2149.0,5418.6,44.9,0.0,\n'
+            '20794219609,"11 gen 2025, 14:56:57",Pedalata,Ciclismo,,7202,"28,15",,,true,,Btwin Rockrider 520,activities/20794219609.fit,,,7202.0,6619.0,28156.1,329.6,1.0,17073819.0\n'
+            '20755055546,"15 ago 2025, 08:11:11",Giro estivo,Corsa,,3000,"6,91",,,false,,,,,,3000.0,2900.0,,120.5,0.0,\n'
+        )
+        csv_path = self.tmp_path / "activities_it.csv"
+        csv_path.write_text(csv_text, encoding="utf-8")
+
+        conn = ensure_database_schema(self.db_path)
+        try:
+            res = import_strava_export(csv_path, conn)
+            self.assertEqual(res.activities_imported, 3)
+            self.assertEqual(res.gear_imported, 2)
+            self.assertEqual(res.rows_skipped, 0)
+
+            row1 = conn.execute("SELECT * FROM activity WHERE id = 21105084419").fetchone()
+            self.assertEqual(row1["start_date"], "2026-10-24T09:28:52Z")
+            self.assertEqual(row1["type"], "Corsa")
+            self.assertAlmostEqual(row1["distance"], 5418.6)
+            self.assertEqual(row1["moving_time"], 2149)
+            self.assertAlmostEqual(row1["total_elevation_gain"], 44.9)
+            self.assertEqual(row1["commute"], 0)
+            self.assertEqual(row1["has_location_data"], 1)
+
+            row2 = conn.execute("SELECT * FROM activity WHERE id = 20794219609").fetchone()
+            self.assertEqual(row2["start_date"], "2025-01-11T14:56:57Z")
+            self.assertEqual(row2["commute"], 1)
+            self.assertEqual(row2["gear_id"], "17073819.0")
+
+            # Row 3 has empty raw meters column -> falls back to km column ("6,91" * 1000 = 6910.0)
+            row3 = conn.execute("SELECT * FROM activity WHERE id = 20755055546").fetchone()
+            self.assertEqual(row3["start_date"], "2025-08-15T08:11:11Z")
+            self.assertAlmostEqual(row3["distance"], 6910.0)
+        finally:
+            conn.close()
+
+    def test_import_other_localized_headers_and_dates(self):
+        # French headers & dates + German/Spanish/CJK date formats
+        csv_text = (
+            "ID de l’activité,Date de l’activité,Nom de l’activité,Type d’activité,"
+            "Temps écoulé,Distance,Durée de déplacement,Distance,Dénivelé positif,Déplacement\n"
+            '3001,"15 févr. 2024 à 08:30:00",Sortie vélo,Vélo,3600,"12,50",3500,12500.0,"1.234,5",non\n'
+            '3002,"5. Okt. 2024, 17:45:00",Abendlauf,Lauf,1800,"5,00",1750,5000.0,85.0,ja\n'
+            '3003,"12 de ene. de 2025, 8:15:00 a.m.",Carrera,Carrera,1200,"3,20",1150,3200.0,20.0,no\n'
+            '3004,"2025年3月9日 07:05:10",朝ラン,ラン,2000,"6,00",1950,6000.0,30.0,false\n'
+        )
+        csv_path = self.tmp_path / "activities_multi.csv"
+        csv_path.write_text(csv_text, encoding="utf-8")
+
+        conn = ensure_database_schema(self.db_path)
+        try:
+            res = import_strava_export(csv_path, conn)
+            self.assertEqual(res.activities_imported, 4)
+
+            rows = {
+                r["id"]: r
+                for r in conn.execute("SELECT id, start_date, total_elevation_gain, commute FROM activity").fetchall()
+            }
+            self.assertEqual(rows[3001]["start_date"], "2024-02-15T08:30:00Z")
+            self.assertAlmostEqual(rows[3001]["total_elevation_gain"], 1234.5)
+            self.assertEqual(rows[3001]["commute"], 0)
+            self.assertEqual(rows[3002]["start_date"], "2024-10-05T17:45:00Z")
+            self.assertEqual(rows[3002]["commute"], 1)
+            self.assertEqual(rows[3003]["start_date"], "2025-01-12T08:15:00Z")
+            self.assertEqual(rows[3004]["start_date"], "2025-03-09T07:05:10Z")
+        finally:
+            conn.close()
+
+    def test_import_unrecognized_locale_falls_back_to_official_strava_layout(self):
+        # Unknown language headers matching Strava's official 21+ column layout
+        # (duplicate Elapsed Time at 5 & 15 and duplicate Distance at 6 & 17)
+        headers = [
+            "X_ID", "X_Date", "X_Name", "X_Type", "X_Desc",
+            "X_Elapsed", "X_Dist", "X_MaxHR", "X_RelEff", "X_Commute",
+            "X_Note", "X_GearName", "X_File", "X_AthW", "X_BikeW",
+            "X_Elapsed", "X_Moving", "X_Dist", "X_MaxSpd", "X_AvgSpd",
+            "X_ElevGain",
+        ]
+        row = [
+            "4001", "2025-04-01 10:00:00", "Morning Run", "Run", "",
+            "1800", "5.0", "", "", "false",
+            "", "Trail Shoes", "activities/4001.gpx", "", "",
+            "1800.0", "1750.0", "5012.3", "", "",
+            "95.0",
+        ]
+        export_dir = self.tmp_path / "extracted_export"
+        export_dir.mkdir()
+        (export_dir / "activities.csv").write_text(
+            ",".join(headers) + "\n" + ",".join(row) + "\n",
+            encoding="utf-8",
+        )
+
+        conn = ensure_database_schema(self.db_path)
+        try:
+            # Also exercises importing directly from an extracted export directory
+            res = import_strava_export(export_dir, conn)
+            self.assertEqual(res.activities_imported, 1)
+            self.assertEqual(res.gear_imported, 1)
+            saved = conn.execute("SELECT * FROM activity WHERE id = 4001").fetchone()
+            self.assertAlmostEqual(saved["distance"], 5012.3)
+            self.assertEqual(saved["moving_time"], 1750)
+            self.assertAlmostEqual(saved["total_elevation_gain"], 95.0)
+        finally:
+            conn.close()
+
+    def test_import_rejects_arbitrary_non_strava_csv(self):
+        bad_csv = self.tmp_path / "random.csv"
+        bad_csv.write_text("id,name,value\n1,foo,42\n", encoding="utf-8")
+
+        conn = ensure_database_schema(self.db_path)
+        try:
+            with self.assertRaises(StravaImportError):
+                import_strava_export(bad_csv, conn)
+        finally:
+            conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()

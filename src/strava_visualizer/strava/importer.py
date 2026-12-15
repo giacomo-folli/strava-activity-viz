@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 import io
 import json
 from pathlib import Path
+import re
 import sqlite3
 from typing import Any, TextIO
 import zipfile
@@ -23,14 +24,363 @@ _STRAVA_CSV_DATE_FORMATS = (
     "%b %d, %Y, %I:%M:%S %p",   # Standard Strava bulk export: "Jan 15, 2024, 8:30:00 AM"
     "%B %d, %Y, %I:%M:%S %p",   # Full month name variant
     "%b %d, %Y, %H:%M:%S",      # 24-hour variant
-    "%d %b %Y, %H:%M:%S",       # Day-first variant
+    "%b %d, %Y %H:%M:%S",       # 24-hour variant without second comma
+    "%d %b %Y, %H:%M:%S",       # Day-first 24-hour variant (e.g. IT/ES/FR/DE exports)
+    "%d %b %Y %H:%M:%S",        # Day-first 24-hour variant without comma
+    "%d %b %Y, %I:%M:%S %p",    # Day-first 12-hour variant
+    "%d %b %Y %I:%M:%S %p",     # Day-first 12-hour variant without comma
+    "%d.%m.%Y, %H:%M:%S",       # Numeric European dot-separated
+    "%d.%m.%Y %H:%M:%S",        # Numeric European dot-separated without comma
+    "%Y/%m/%d, %H:%M:%S",       # Slash-separated YYYY/MM/DD
+    "%Y/%m/%d %H:%M:%S",        # Slash-separated YYYY/MM/DD without comma
     "%Y-%m-%dT%H:%M:%SZ",       # ISO-8601 UTC
     "%Y-%m-%d %H:%M:%S",        # SQLite timestamp
     "%Y-%m-%d",                 # Date only
 )
 
-_TRUE_VALUES = {"true", "1", "1.0", "yes"}
-_FALSE_VALUES = {"false", "0", "0.0", "no"}
+_APOSTROPHE_TRANSLATION = str.maketrans({
+    "\u2018": "'",
+    "\u2019": "'",
+    "\u02bc": "'",
+    "`": "'",
+})
+
+# Canonical Strava column names -> localized header aliases across Strava's export locales
+# (EN, IT, ES, FR, DE, PT, NL, PL, RU, JA, ZH-CN, ZH-TW, KO).
+_COLUMN_ALIASES: dict[str, tuple[str, ...]] = {
+    "activity id": (
+        "activity id",
+        "id attività",
+        "id de actividad",
+        "id de l'activité",
+        "aktivitäts-id",
+        "id da atividade",
+        "activiteits-id",
+        "id aktywności",
+        "идентификатор тренировки",
+        "id тренировки",
+        "アクティビティid",
+        "活动 id",
+        "活动id",
+        "活動 id",
+        "活動id",
+        "활동 id",
+    ),
+    "activity date": (
+        "activity date",
+        "data dell'attività",
+        "fecha de la actividad",
+        "date de l'activité",
+        "aktivitätsdatum",
+        "data da atividade",
+        "activiteitsdatum",
+        "data aktywności",
+        "дата тренировки",
+        "アクティビティの日付",
+        "活动日期",
+        "活動日期",
+        "활동 날짜",
+    ),
+    "activity name": (
+        "activity name",
+        "nome attività",
+        "nombre de la actividad",
+        "nom de l'activité",
+        "name der aktivität",
+        "aktivitätsname",
+        "nome da atividade",
+        "naam activiteit",
+        "activiteitsnaam",
+        "nazwa aktywności",
+        "название тренировки",
+        "アクティビティ名",
+        "活动名称",
+        "活動名稱",
+        "활동 이름",
+    ),
+    "activity type": (
+        "activity type",
+        "tipo attività",
+        "tipo de actividad",
+        "type d'activité",
+        "aktivitätsart",
+        "tipo de atividade",
+        "activiteitstype",
+        "rodzaj aktywności",
+        "тип тренировки",
+        "アクティビティタイプ",
+        "活动类型",
+        "活動類型",
+        "활동 유형",
+    ),
+    "elapsed time": (
+        "elapsed time",
+        "tempo trascorso",
+        "tiempo transcurrido",
+        "temps écoulé",
+        "verstrichene zeit",
+        "tempo decorrido",
+        "verstreken tijd",
+        "upływający czas",
+        "общее время",
+        "経過時間",
+        "经过时间",
+        "經過時間",
+        "경과 시간",
+    ),
+    "moving time": (
+        "moving time",
+        "tempo in movimento",
+        "tiempo en movimiento",
+        "durée de déplacement",
+        "temps de déplacement",
+        "bewegungszeit",
+        "tempo em movimento",
+        "beweegtijd",
+        "czas ruchu",
+        "время в движении",
+        "移動時間",
+        "移动时间",
+        "移動時間",
+        "이동 시간",
+    ),
+    "distance": (
+        "distance",
+        "distanza",
+        "distancia",
+        "distanz",
+        "distância",
+        "afstand",
+        "dystans",
+        "дистанция",
+        "расстояние",
+        "距離",
+        "距离",
+        "거리",
+    ),
+    "distance.1": (
+        "distance.1",
+        "distanza.1",
+        "distancia.1",
+        "distanz.1",
+        "distância.1",
+        "afstand.1",
+        "dystans.1",
+    ),
+    "elevation gain": (
+        "elevation gain",
+        "dislivello positivo",
+        "desnivel positivo",
+        "dénivelé positif",
+        "höhenzunahme",
+        "höhenmeter",
+        "ganho de elevação",
+        "hoogteverschil",
+        "hoogtewinst",
+        "wzrost wysokości",
+        "набор высоты",
+        "獲得標高",
+        "海拔增益",
+        "海拔高度增加",
+        "고도 상승",
+    ),
+    "commute": (
+        "commute",
+        "tragitto pendolare",
+        "desplazamiento",
+        "déplacement",
+        "trajet domicile-travail",
+        "pendeln",
+        "deslocamento",
+        "woon-werkverkeer",
+        "dojazd",
+        "поездка на работу",
+        "通勤",
+        "통근",
+    ),
+    "trainer": (
+        "trainer",
+        "rulli",
+        "rodillo",
+        "entrenador",
+        "home-trainer",
+        "heimtrainer",
+        "rolo de treino",
+    ),
+    "filename": (
+        "filename",
+        "nome del file",
+        "nombre de archivo",
+        "nom du fichier",
+        "dateiname",
+        "nome do arquivo",
+        "bestandsnaam",
+        "nazwa pliku",
+        "имя файла",
+        "ファイル名",
+        "文件名",
+        "檔案名稱",
+        "파일 이름",
+    ),
+    "upload id": (
+        "upload id",
+    ),
+    "activity gear": (
+        "activity gear",
+        "attrezzatura attività",
+        "material de la actividad",
+        "equipamiento de la actividad",
+        "équipement de l'activité",
+        "aktivitätsausrüstung",
+        "equipamento da atividade",
+        "uitrusting van activiteit",
+        "sprzęt do aktywności",
+        "снаряжение для тренировки",
+        "アクティビティのギア",
+        "活动装备",
+        "活動裝備",
+        "활동 장비",
+    ),
+    "bike": (
+        "bike",
+        "bicicletta",
+        "bicicleta",
+        "vélo",
+        "rad",
+        "fahrrad",
+        "fiets",
+        "rower",
+        "велосипед",
+        "バイク",
+        "自行车",
+        "自行車",
+        "자전거",
+    ),
+    "gear": (
+        "gear",
+        "attrezzatura",
+        "material",
+        "equipamiento",
+        "équipement",
+        "ausrüstung",
+        "equipamento",
+        "uitrusting",
+        "sprzęt",
+        "снаряжение",
+        "ギア",
+        "装备",
+        "裝備",
+        "장비",
+    ),
+}
+
+_HEADER_ALIAS_TO_CANONICAL: dict[str, str] = {
+    alias: canonical
+    for canonical, aliases in _COLUMN_ALIASES.items()
+    for alias in aliases
+}
+
+# Fixed column positions in Strava's official bulk export `activities.csv` across all locales,
+# used as a structural fallback if an export uses a locale not listed in _COLUMN_ALIASES.
+_OFFICIAL_STRAVA_POSITIONS: dict[str, tuple[int, ...]] = {
+    "activity id": (0,),
+    "activity date": (1,),
+    "activity name": (2,),
+    "activity type": (3,),
+    "elapsed time": (5, 15),
+    "distance": (6, 17),
+    "commute": (9, 50),
+    "activity gear": (11,),
+    "filename": (12,),
+    "moving time": (16,),
+    "elevation gain": (20,),
+    "bike": (68,),
+    "gear": (69,),
+}
+
+_LOCALIZED_MONTHS: dict[str, str] = {
+    # January
+    "jan": "Jan", "gen": "Jan", "gennaio": "Jan",
+    "ene": "Jan", "enero": "Jan",
+    "janv": "Jan", "janvier": "Jan",
+    "januar": "Jan", "janeiro": "Jan", "januari": "Jan",
+    "sty": "Jan", "styczeń": "Jan", "styczen": "Jan",
+    "янв": "Jan", "января": "Jan",
+    # February
+    "feb": "Feb", "febbraio": "Feb", "febrero": "Feb",
+    "févr": "Feb", "fevr": "Feb", "fév": "Feb", "fev": "Feb", "février": "Feb", "fevrier": "Feb",
+    "februar": "Feb", "fevereiro": "Feb", "februari": "Feb",
+    "lut": "Feb", "luty": "Feb", "lutego": "Feb",
+    "фев": "Feb", "февраля": "Feb",
+    # March
+    "mar": "Mar", "marzo": "Mar", "mars": "Mar",
+    "mär": "Mar", "märz": "Mar", "marz": "Mar",
+    "março": "Mar", "marco": "Mar",
+    "mrt": "Mar", "maart": "Mar",
+    "marzec": "Mar", "marca": "Mar",
+    "мар": "Mar", "марта": "Mar",
+    # April
+    "apr": "Apr", "aprile": "Apr", "abr": "Apr", "abril": "Apr",
+    "avr": "Apr", "avril": "Apr",
+    "kwi": "Apr", "kwiecień": "Apr", "kwiecien": "Apr", "kwietnia": "Apr",
+    "апр": "Apr", "апреля": "Apr",
+    # May
+    "may": "May", "mag": "May", "maggio": "May",
+    "mayo": "May", "mai": "May", "maio": "May", "mei": "May",
+    "maj": "May", "maja": "May",
+    "май": "May", "мая": "May",
+    # June
+    "jun": "Jun", "giu": "Jun", "giugno": "Jun",
+    "junio": "Jun", "juin": "Jun", "juni": "Jun", "junho": "Jun",
+    "cze": "Jun", "czerwiec": "Jun", "czerwca": "Jun",
+    "июн": "Jun", "июня": "Jun",
+    # July
+    "jul": "Jul", "lug": "Jul", "luglio": "Jul",
+    "julio": "Jul", "juil": "Jul", "juill": "Jul", "juillet": "Jul",
+    "juli": "Jul", "julho": "Jul",
+    "lip": "Jul", "lipiec": "Jul", "lipca": "Jul",
+    "июл": "Jul", "июля": "Jul",
+    # August
+    "aug": "Aug", "ago": "Aug", "agosto": "Aug",
+    "août": "Aug", "aout": "Aug",
+    "sie": "Aug", "sierpień": "Aug", "sierpien": "Aug", "sierpnia": "Aug",
+    "авг": "Aug", "августа": "Aug",
+    # September
+    "sep": "Sep", "set": "Sep", "settembre": "Sep", "setembro": "Sep",
+    "sept": "Sep", "septiembre": "Sep", "septembre": "Sep",
+    "wrz": "Sep", "wrzesień": "Sep", "wrzesien": "Sep", "września": "Sep",
+    "сен": "Sep", "сент": "Sep", "сентября": "Sep",
+    # October
+    "oct": "Oct", "ott": "Oct", "ottobre": "Oct",
+    "octubre": "Oct", "octobre": "Oct",
+    "okt": "Oct", "oktober": "Oct",
+    "out": "Oct", "outubro": "Oct",
+    "paź": "Oct", "paz": "Oct", "październik": "Oct", "pazdziernik": "Oct", "października": "Oct",
+    "окт": "Oct", "октября": "Oct",
+    # November
+    "nov": "Nov", "novembre": "Nov", "noviembre": "Nov", "novembro": "Nov",
+    "lis": "Nov", "listopad": "Nov", "listopada": "Nov",
+    "ноя": "Nov", "ноября": "Nov",
+    # December
+    "dec": "Dec", "dic": "Dec", "dicembre": "Dec", "diciembre": "Dec",
+    "déc": "Dec", "décembre": "Dec", "decembre": "Dec",
+    "dez": "Dec", "dezember": "Dec", "dezembro": "Dec",
+    "gru": "Dec", "grudzień": "Dec", "grudzien": "Dec", "grudnia": "Dec",
+    "дек": "Dec", "декабря": "Dec",
+}
+
+_MONTH_TOKEN_RE = re.compile(r"([^\W\d_]+)\.?", re.UNICODE)
+_CJK_DATE_RE = re.compile(
+    r"^\s*(\d{4})\s*[年년]\s*(\d{1,2})\s*[月월]\s*(\d{1,2})\s*[日일][,\s]*"
+    r"(?:(\d{1,2}):(\d{2})(?::(\d{2}))?)?\s*$"
+)
+_AM_PM_RE = re.compile(r"\b([ap])\.?\s*m\.?(?=\s|$|,)", re.IGNORECASE)
+_DAY_DOT_RE = re.compile(r"(^|\s)(\d{1,2})\.(?=\s+[^\W\d_])", re.UNICODE)
+_CONNECTOR_DE_RE = re.compile(r"\s+de\s+", re.IGNORECASE)
+_CONNECTOR_FR_A_RE = re.compile(r"\s+à\s+", re.IGNORECASE)
+
+_TRUE_VALUES = {"true", "1", "1.0", "yes", "vero", "sì", "si", "oui", "ja", "sim", "tak", "да"}
+_FALSE_VALUES = {"false", "0", "0.0", "no", "falso", "non", "nein", "não", "nao", "nee", "nie", "нет"}
 
 
 class StravaImportError(Exception):
@@ -46,13 +396,49 @@ class ImportResult:
     rows_skipped: int = 0
 
 
+def _normalize_header(raw_name: str) -> str:
+    """Normalize a CSV header name for locale-resilient lookup."""
+    normalized = raw_name.translate(_APOSTROPHE_TRANSLATION)
+    return " ".join(normalized.strip().lower().split())
+
+
+def _matches_official_strava_layout(headers: list[str]) -> bool:
+    """Return True if headers match Strava's fixed official bulk export column layout.
+
+    Across all languages, Strava's official ``activities.csv`` exports duplicate
+    Elapsed Time at indices 5 & 15 and duplicate Distance at indices 6 & 17.
+    """
+    if len(headers) < 21:
+        return False
+    elapsed_a = _normalize_header(headers[5])
+    elapsed_b = _normalize_header(headers[15])
+    dist_a = _normalize_header(headers[6])
+    dist_b = _normalize_header(headers[17])
+    return bool(elapsed_a and dist_a and elapsed_a == elapsed_b and dist_a == dist_b and elapsed_a != dist_a)
+
+
 def _build_header_index(headers: list[str]) -> dict[str, list[int]]:
-    """Map normalized header names to all column indices (handles duplicate Strava headers)."""
+    """Map canonical/normalized header names to all column indices (handles localized & duplicate headers)."""
     index: dict[str, list[int]] = {}
     for col_idx, raw_name in enumerate(headers):
-        name = raw_name.strip().lower()
-        if name:
-            index.setdefault(name, []).append(col_idx)
+        norm = _normalize_header(raw_name)
+        if not norm:
+            continue
+        canonical = _HEADER_ALIAS_TO_CANONICAL.get(norm, norm)
+        index.setdefault(canonical, []).append(col_idx)
+
+    if "activity id" not in index and _matches_official_strava_layout(headers):
+        for canonical, positions in _OFFICIAL_STRAVA_POSITIONS.items():
+            if canonical == "commute":
+                valid = [9]
+                if len(headers) > 50 and _normalize_header(headers[9]) == _normalize_header(headers[50]):
+                    valid.append(50)
+                index.setdefault(canonical, []).extend(valid)
+            else:
+                valid = [pos for pos in positions if pos < len(headers)]
+                if valid:
+                    index.setdefault(canonical, []).extend(valid)
+
     return index
 
 
@@ -71,13 +457,17 @@ def _get_cell(row: list[str], index: dict[str, list[int]], header: str, *, prefe
 
 
 def _parse_float(raw: str) -> float | None:
-    """Parse a numeric string, tolerating thousands commas and decimal dots."""
+    """Parse a numeric string, tolerating US/European thousands and decimal separators."""
     text = raw.strip()
     if not text:
         return None
-    # Strip thousands separators (e.g. "1,234.5"); if only a comma decimal exists ("12,34"), convert it.
     if "," in text and "." in text:
-        text = text.replace(",", "")
+        if text.rfind(",") > text.rfind("."):
+            # European format: "1.234,56" -> "1234.56"
+            text = text.replace(".", "").replace(",", ".")
+        else:
+            # US/UK format: "1,234.56" -> "1234.56"
+            text = text.replace(",", "")
     elif "," in text and len(text.split(",")[-1]) <= 2:
         text = text.replace(",", ".")
     else:
@@ -120,6 +510,22 @@ def _parse_bool(raw: str) -> bool | None:
     return None
 
 
+def _normalize_localized_date(text: str) -> str:
+    """Translate localized month names and date connectors into English for strptime."""
+    cleaned = _CONNECTOR_FR_A_RE.sub(", ", text)
+    cleaned = _CONNECTOR_DE_RE.sub(" ", cleaned)
+    cleaned = _DAY_DOT_RE.sub(r"\1\2", cleaned)
+    cleaned = _AM_PM_RE.sub(lambda m: f"{m.group(1).upper()}M", cleaned)
+
+    def _replace_month(match: re.Match[str]) -> str:
+        token = match.group(1)
+        mapped = _LOCALIZED_MONTHS.get(token.lower())
+        return mapped if mapped is not None else match.group(0)
+
+    cleaned = _MONTH_TOKEN_RE.sub(_replace_month, cleaned)
+    return " ".join(cleaned.split())
+
+
 def _parse_export_date(raw: str) -> str | None:
     """Parse a Strava export Activity Date string into UTC ISO-8601 'YYYY-MM-DDTHH:MM:SSZ'."""
     text = raw.strip()
@@ -135,12 +541,25 @@ def _parse_export_date(raw: str) -> str | None:
     except ValueError:
         pass
 
-    for fmt in _STRAVA_CSV_DATE_FORMATS:
+    cjk_match = _CJK_DATE_RE.match(text)
+    if cjk_match:
+        year, month, day = int(cjk_match.group(1)), int(cjk_match.group(2)), int(cjk_match.group(3))
+        hour = int(cjk_match.group(4) or 0)
+        minute = int(cjk_match.group(5) or 0)
+        second = int(cjk_match.group(6) or 0)
         try:
-            dt = datetime.strptime(text, fmt)
+            dt = datetime(year, month, day, hour, minute, second)
             return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
         except ValueError:
-            continue
+            pass
+
+    for candidate in (text, _normalize_localized_date(text)):
+        for fmt in _STRAVA_CSV_DATE_FORMATS:
+            try:
+                dt = datetime.strptime(candidate, fmt)
+                return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+            except ValueError:
+                continue
 
     return text
 
@@ -204,12 +623,13 @@ def _parse_csv_row(
 
     gear_name = _get_cell(row, index, "activity gear") or None
     bike_col = _get_cell(row, index, "bike") or None
+    gear_col = _get_cell(row, index, "gear") or None
     gear_id: str | None = None
     gear_row: dict[str, Any] | None = None
 
-    if gear_name or bike_col:
+    if gear_name or bike_col or gear_col:
         # Use explicit bike column as ID when distinct, otherwise derive a stable ID from gear name.
-        display_name = gear_name or bike_col
+        display_name = gear_name or bike_col or gear_col
         gear_id = bike_col if bike_col and bike_col != gear_name else f"gear:{display_name}"
         gear_row = {
             "id": gear_id,
@@ -312,11 +732,18 @@ def import_strava_export(
     *,
     batch_size: int = SYNC_BATCH_SIZE,
 ) -> ImportResult:
-    """Import activities and gear from a Strava export .zip archive or activities.csv file."""
+    """Import activities and gear from a Strava export .zip archive, extracted directory, or activities.csv."""
     path = Path(export_path).expanduser().resolve()
     if not path.exists():
         raise StravaImportError(f"Export file does not exist: {path}")
-    if not path.is_file():
+    if path.is_dir():
+        candidate = path / "activities.csv"
+        if not candidate.is_file():
+            raise StravaImportError(
+                f"Could not find 'activities.csv' inside directory: {path}"
+            )
+        path = candidate
+    elif not path.is_file():
         raise StravaImportError(f"Export path is not a file: {path}")
 
     if path.suffix.lower() == ".zip" or zipfile.is_zipfile(path):
