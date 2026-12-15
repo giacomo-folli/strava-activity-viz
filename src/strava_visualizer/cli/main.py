@@ -13,6 +13,7 @@ from ..config.config_manager import StravaConfig
 from ..database.connection import connect_to_db
 from ..database.schema import ensure_database_schema, resolve_default_db_file
 from ..strava.auth import StravaAuthError, get_authenticated_client
+from ..strava.importer import StravaImportError, import_strava_export
 from ..strava.sync import sync_strava
 from ..utils.colors import Colors
 from ..visualizers import (
@@ -57,6 +58,7 @@ def _has_non_config_args(args: argparse.Namespace) -> bool:
     """Return True if any visualization, sync, or database positional options were supplied."""
     return any([
         args.database,
+        args.import_export,
         args.sync,
         args.full_sync,
         args.year is not None,
@@ -116,6 +118,37 @@ def _resolve_sync_database_path(args: argparse.Namespace, config: StravaConfig) 
     return default_path
 
 
+def handle_import_command(args: argparse.Namespace, config: StravaConfig) -> tuple[bool, str | None]:
+    """Import a Strava bulk export (.zip or activities.csv) if --import-export was passed.
+
+    Returns:
+        (ran_import, db_path) so the caller can optionally proceed to visualizations.
+    """
+    if not args.import_export:
+        return False, None
+
+    db_path = _resolve_sync_database_path(args, config)
+    print(f"{Colors.OKCYAN}Importing Strava export from: {args.import_export}{Colors.ENDC}")
+
+    try:
+        with closing(ensure_database_schema(db_path)) as conn:
+            result = import_strava_export(args.import_export, conn)
+    except StravaImportError as e:
+        print(f"{Colors.FAIL}Error: {e}{Colors.ENDC}", file=sys.stderr)
+        sys.exit(1)
+    except sqlite3.Error as e:
+        print(f"{Colors.FAIL}Error writing to database '{db_path}': {e}{Colors.ENDC}", file=sys.stderr)
+        sys.exit(1)
+
+    skipped_note = f" ({result.rows_skipped} invalid rows skipped)" if result.rows_skipped else ""
+    print(
+        f"{Colors.OKGREEN}Import complete: {result.activities_imported} activities and "
+        f"{result.gear_imported} gear items imported{skipped_note}.{Colors.ENDC}"
+    )
+    print(f"Database: {db_path}")
+    return True, db_path
+
+
 def handle_sync_command(args: argparse.Namespace, config: StravaConfig) -> tuple[bool, str | None]:
     """Run Strava sync if --sync or --full-sync was requested.
 
@@ -170,7 +203,8 @@ def determine_database_path(
     if not db_path:
         cmd = _format_cli_invocation(prog)
         print(f"{Colors.FAIL}Error: No database path specified.{Colors.ENDC}", file=sys.stderr)
-        print(f"Sync from Strava: {Colors.OKBLUE}{cmd} --sync{Colors.ENDC}", file=sys.stderr)
+        print(f"Import a free Strava archive: {Colors.OKBLUE}{cmd} --import-export <export.zip | activities.csv>{Colors.ENDC}", file=sys.stderr)
+        print(f"Or sync via Strava API: {Colors.OKBLUE}{cmd} --sync{Colors.ENDC}", file=sys.stderr)
         print(f"Or specify an existing DB: {Colors.OKBLUE}{cmd} <database_path>{Colors.ENDC}", file=sys.stderr)
         print(f"Or set a default DB: {Colors.OKBLUE}{cmd} --set-db <database_path>{Colors.ENDC}", file=sys.stderr)
         sys.exit(1)
@@ -244,8 +278,9 @@ def main() -> None:
     if handle_config_commands(args, config):
         return
 
+    ran_import, imported_db_path = handle_import_command(args, config)
     ran_sync, synced_db_path = handle_sync_command(args, config)
-    if ran_sync:
+    if ran_import or ran_sync:
         if not _has_explicit_visualization_flags(args):
             if args.year is not None:
                 print(
@@ -253,7 +288,7 @@ def main() -> None:
                     file=sys.stderr,
                 )
             return
-        db_path = synced_db_path or determine_database_path(args, config, prog=parser.prog)
+        db_path = synced_db_path or imported_db_path or determine_database_path(args, config, prog=parser.prog)
     else:
         db_path = determine_database_path(args, config, prog=parser.prog)
 

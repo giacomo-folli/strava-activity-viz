@@ -4,7 +4,8 @@ A modular Python CLI tool to sync and visualize your Strava activities in the te
 
 ## Features
 
-- **Native Strava Sync (`--sync` / `--full-sync`)**: Guided first-time OAuth2 setup, automatic token refresh, incremental syncs, and bike/shoe gear syncing into a `strava-offline`-compatible SQLite database
+- **Free Strava Archive Import (`--import-export`)**: Import Strava's official bulk export `.zip` or `activities.csv` directly into SQLite — works on free Strava accounts with zero API keys
+- **Native Strava API Sync (`--sync` / `--full-sync`)**: Guided OAuth2 setup, automatic token refresh, incremental syncs, and bike/shoe gear syncing (requires an active Strava subscription on the API app owner's account)
 - **Activity Summary**: Overall statistics including total activities, distance, time, and elevation
 - **Activity Types**: Breakdown by activity type (running, cycling, etc.) with ASCII bar charts
 - **Monthly Statistics**: Monthly activity counts and distances with optional year filtering
@@ -17,22 +18,27 @@ A modular Python CLI tool to sync and visualize your Strava activities in the te
 
 ## First-Time Quick Start
 
-### 1. Create a Free Strava API Application (One-Time)
-1. Go to [https://www.strava.com/settings/api](https://www.strava.com/settings/api) while signed into Strava.
-2. Fill in any application name/category and set **Authorization Callback Domain** to `localhost`.
-3. Note your **Client ID** and **Client Secret**.
+### Option A: Free Strava Account (Bulk Export Import — No API Needed)
+1. On Strava, open **Settings → My Account → Download or Delete Your Account → Get Started → Request Your Archive**.
+2. Download the `.zip` archive from Strava's email.
+3. Import it directly (creates `~/.local/share/strava-visualizer/strava.db` and saves it to `config.ini` automatically):
+```bash
+uv run strava-visualizer --import-export ~/Downloads/export_123456.zip
 
-### 2. Run Your First Sync
+# Or import and immediately render all charts:
+uv run strava-visualizer --import-export ~/Downloads/export_123456.zip --all
+```
+You can also pass an extracted `activities.csv` directly. Re-running `--import-export` with a newer export safely updates existing activities and adds new ones.
+
+### Option B: Live Strava API Sync (Requires Strava Subscription)
+> **Note:** Strava requires the owner of a personal API application to have an active paid Strava subscription. Free accounts receive `403 Application Inactive` from Strava's API and should use Option A above.
+
+1. Go to [https://www.strava.com/settings/api](https://www.strava.com/settings/api), create an app with **Authorization Callback Domain** set to `localhost`, and note your **Client ID** and **Client Secret**.
+2. Run your first sync:
 ```bash
 uv run strava-visualizer --sync
 ```
-On the first run, `strava-visualizer` will:
-1. Prompt for your **Client ID** and **Client Secret** (or read `STRAVA_CLIENT_ID` / `STRAVA_CLIENT_SECRET` if already set in your environment).
-2. Open Strava's authorization page in your browser and capture the OAuth callback automatically on `localhost` (with a manual URL/code paste fallback for SSH/headless sessions).
-3. Save tokens securely to `~/.config/strava-visualizer/credentials.json` (`0600` permissions — kept separate from `config.ini`).
-4. Create `~/.local/share/strava-visualizer/strava.db`, save it as your default database in `config.ini`, and sync your activities and gear.
-
-### 3. Explore Your Stats
+3. Explore your stats:
 ```bash
 # Default view (summary + recent activities)
 uv run strava-visualizer
@@ -68,8 +74,9 @@ strava-activity-viz/
 │       │   ├── filters.py           # Shared parameterized SQL filter builder
 │       │   ├── queries.py           # Decoupled SQL query functions
 │       │   └── schema.py            # Default DB path & strava-offline schema creation
-│       ├── strava/                  # Strava API integration
+│       ├── strava/                  # Strava API & export integration
 │       │   ├── auth.py              # Guided OAuth2 flow, token refresh, 0600 storage
+│       │   ├── importer.py          # Bulk export .zip / activities.csv importer
 │       │   └── sync.py              # Incremental/full batched activity & gear sync
 │       ├── utils/                   # Utility functions
 │       │   ├── colors.py            # Terminal color definitions & TTY/NO_COLOR handling
@@ -113,9 +120,10 @@ strava-activity-viz/
 
 ## Command Line Options
 
-**Strava Sync Options:**
-- `--sync`: Sync latest activities and gear from Strava (runs guided setup on first use)
-- `--full-sync`: Re-sync complete Strava history (picks up edits to older activities)
+**Strava Sync & Import Options:**
+- `--import-export PATH`: Import activities and gear from a Strava bulk export `.zip` or `activities.csv` (works on free accounts)
+- `--sync`: Sync latest activities and gear via Strava API (requires Strava subscription for API apps)
+- `--full-sync`: Re-sync complete Strava history via Strava API (picks up edits to older activities)
 
 **Visualization Options:**
 - `database`: Path to SQLite database file (optional if configured via `--sync` or `--set-db`)

@@ -32,19 +32,25 @@ def create_argument_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "database",
         nargs="?",
-        help="Path to SQLite database file (optional if configured via --set-db or --sync)",
+        help="Path to SQLite database file (optional if configured via --set-db, --import-export, or --sync)",
     )
 
-    sync_group = parser.add_argument_group("strava sync options")
+    sync_group = parser.add_argument_group("strava sync & import options")
+    sync_group.add_argument(
+        "--import-export",
+        type=str,
+        metavar="PATH",
+        help="Import activities and gear from a Strava bulk export .zip or activities.csv (works on free accounts)",
+    )
     sync_group.add_argument(
         "--sync",
         action="store_true",
-        help="Sync latest activities and gear from Strava (runs guided setup on first use)",
+        help="Sync latest activities and gear via Strava API (requires Strava subscription for API apps)",
     )
     sync_group.add_argument(
         "--full-sync",
         action="store_true",
-        help="Re-sync all activities and gear from Strava (picks up edits to older activities)",
+        help="Re-sync all activities and gear via Strava API (picks up edits to older activities)",
     )
 
     viz_group = parser.add_argument_group("visualization options")

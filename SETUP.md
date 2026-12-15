@@ -27,7 +27,26 @@ uv tool install .
 strava-visualizer --help
 ```
 
-## First-Time Strava Setup (`--sync`)
+## First-Time Setup — Option A: Free Strava Archive (`--import-export`)
+
+Works on **all Strava accounts** (including free accounts) with no API keys or subscription required:
+
+1. Sign in to Strava and go to **Settings → My Account → Download or Delete Your Account → Get Started → Request Your Archive**.
+2. Wait for Strava's download email and save the `.zip` archive.
+3. Import it directly:
+```bash
+uv run strava-visualizer --import-export ~/Downloads/export_123456.zip
+```
+This automatically creates `~/.local/share/strava-visualizer/strava.db`, imports your activities and gear names from `activities.csv`, and saves the database path to `config.ini`.
+
+You can also pass an extracted `activities.csv`, or chain visualization flags:
+```bash
+uv run strava-visualizer --import-export ~/Downloads/export_123456.zip --all
+```
+
+## First-Time Setup — Option B: Live Strava API Sync (`--sync`)
+
+> **Strava Subscription Requirement:** Strava requires the account that owns a personal API application to hold an active paid Strava subscription. If your account is on the free tier, Strava marks the API app `Inactive` (`403 Forbidden`) — use Option A (`--import-export`) above instead.
 
 ### Step 1: Create a Personal Strava API App
 1. Sign in to Strava and visit [https://www.strava.com/settings/api](https://www.strava.com/settings/api).

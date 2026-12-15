@@ -16,6 +16,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from urllib.request import urlopen
+import zipfile
 
 import requests
 from stravalib import exc as strava_exc
@@ -36,6 +37,7 @@ from strava_visualizer.strava.auth import (
     run_interactive_oauth,
     save_credentials,
 )
+from strava_visualizer.strava.importer import StravaImportError, import_strava_export
 from strava_visualizer.strava.sync import (
     get_latest_activity_date,
     serialize_activity,
@@ -351,6 +353,20 @@ class TestStravaSync(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_application_inactive_points_to_import_export(self):
+        conn = ensure_database_schema(self.db_path)
+        try:
+            class _InactiveClient(_FakeStravaClient):
+                def get_athlete(self):
+                    raise strava_exc.ApplicationInactive("Application Inactive")
+
+            res = sync_strava(conn, _InactiveClient())
+            self.assertTrue(res.interrupted)
+            self.assertIn("--import-export", res.error_message)
+            self.assertIn("subscription", res.error_message.lower())
+        finally:
+            conn.close()
+
     def test_cli_sync_auto_creates_default_db_and_supports_chained_visualizations(self):
         xdg_cfg = self.tmp_path / "xdg_cfg"
         xdg_data = self.tmp_path / "xdg_data"
@@ -385,6 +401,94 @@ class TestStravaSync(unittest.TestCase):
             self.assertIn("Sync complete:", text2)
             self.assertIn("STRAVA ACTIVITIES SUMMARY", text2)
             self.assertIn("Total Activities: 1", text2)
+
+
+class TestStravaExportImport(unittest.TestCase):
+    def setUp(self):
+        Colors.set_enabled(False)
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.tmp_path = Path(self.tmpdir.name)
+        self.db_path = self.tmp_path / "imported.db"
+
+    def tearDown(self):
+        self.tmpdir.cleanup()
+        Colors.set_enabled(True)
+
+    def _sample_csv_text(self) -> str:
+        # Mirrors real Strava bulk export including duplicate Elapsed Time, Distance (km + m), and Commute columns
+        return (
+            "Activity ID,Activity Date,Activity Name,Activity Type,Activity Description,"
+            "Elapsed Time,Distance,Commute,Activity Gear,Filename,"
+            "Elapsed Time,Moving Time,Distance,Elevation Gain,Commute,Trainer\n"
+            '1001,"Jan 15, 2024, 8:30:00 AM",Morning Climb,Ride,,5500,45.23,false,Canyon Grail,activities/1001.fit.gz,5500,5400,45230.0,820.5,0.0,false\n'
+            '1002,"Feb 2, 2024, 6:15:00 PM",Commute Home,Run,,1900,8.50,true,Pegasus 41,,1900,1800,8500.0,45.0,1.0,false\n'
+            'bad_id,"Feb 3, 2024, 7:00:00 AM",Corrupt Row,Run,,100,1.0,false,,,100,100,1000.0,0,0.0,false\n'
+        )
+
+    def test_import_csv_handles_duplicate_strava_columns_and_gear(self):
+        csv_path = self.tmp_path / "activities.csv"
+        csv_path.write_text(self._sample_csv_text(), encoding="utf-8")
+
+        conn = ensure_database_schema(self.db_path)
+        try:
+            res = import_strava_export(csv_path, conn)
+            self.assertEqual(res.activities_imported, 2)
+            self.assertEqual(res.gear_imported, 2)
+            self.assertEqual(res.rows_skipped, 1)
+
+            summary = get_activity_summary(conn)
+            self.assertEqual(summary["total_activities"], 2)
+            # 45,230m + 8,500m = 53,730m (uses the meters column, NOT 45.23 + 8.50!)
+            self.assertAlmostEqual(summary["total_distance"], 53730.0)
+            self.assertEqual(summary["total_moving_time"], 7200)
+
+            row1 = conn.execute("SELECT * FROM activity WHERE id = 1001").fetchone()
+            self.assertEqual(row1["start_date"], "2024-01-15T08:30:00Z")
+            self.assertEqual(row1["commute"], 0)
+            self.assertEqual(row1["has_location_data"], 1)
+
+            row2 = conn.execute("SELECT * FROM activity WHERE id = 1002").fetchone()
+            self.assertEqual(row2["commute"], 1)
+            self.assertEqual(row2["has_location_data"], 0)
+
+            gear_names = {g["gear_name"] for g in get_gear_stats(conn)}
+            self.assertEqual(gear_names, {"Canyon Grail", "Pegasus 41"})
+        finally:
+            conn.close()
+
+    def test_import_zip_archive_and_cli_chaining(self):
+        zip_path = self.tmp_path / "export_999.zip"
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("export_999/activities.csv", self._sample_csv_text())
+
+        xdg_cfg = self.tmp_path / "xdg_cfg"
+        xdg_data = self.tmp_path / "xdg_data"
+        env = {"XDG_CONFIG_HOME": str(xdg_cfg), "XDG_DATA_HOME": str(xdg_data)}
+
+        with patch.dict(os.environ, env):
+            out = io.StringIO()
+            with (
+                patch("sys.argv", ["strava-visualizer", "--import-export", str(zip_path), "--summary"]),
+                contextlib.redirect_stdout(out),
+            ):
+                main()
+
+        text = out.getvalue()
+        self.assertIn("Import complete: 2 activities and 2 gear items imported (1 invalid rows skipped).", text)
+        self.assertIn("STRAVA ACTIVITIES SUMMARY", text)
+        self.assertIn("Total Distance: 53.73 km", text)
+
+    def test_import_errors_on_missing_activities_csv_in_zip(self):
+        bad_zip = self.tmp_path / "empty_export.zip"
+        with zipfile.ZipFile(bad_zip, "w") as zf:
+            zf.writestr("profile.csv", "id,name\n1,Test\n")
+
+        conn = ensure_database_schema(self.db_path)
+        try:
+            with self.assertRaises(StravaImportError):
+                import_strava_export(bad_zip, conn)
+        finally:
+            conn.close()
 
 
 if __name__ == "__main__":

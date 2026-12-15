@@ -21,9 +21,10 @@ src/strava_visualizer/
 │   ├── filters.py           # Shared parameterized SQL filter builder
 │   ├── queries.py           # Read-only SQL query functions
 │   └── schema.py            # Default DB path & strava-offline schema creation
-├── strava/                  # Strava API integration
+├── strava/                  # Strava API & export integration
 │   ├── __init__.py
 │   ├── auth.py              # Guided OAuth2 flow, token refresh, 0600 storage
+│   ├── importer.py          # Bulk export .zip / activities.csv importer
 │   └── sync.py              # Incremental/full batched activity & gear sync
 ├── utils/                   # Utility functions
 │   ├── __init__.py

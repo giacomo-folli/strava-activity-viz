@@ -200,6 +200,17 @@ def sync_strava(
                 _flush_batch()
 
         _flush_batch()
+    except strava_exc.ApplicationInactive:
+        _flush_batch()
+        result.interrupted = True
+        result.error_message = (
+            "Strava rejected the request because your API application is inactive.\n"
+            "Strava requires an active paid subscription on the account that owns the API app.\n"
+            "  - With a Strava subscription: reactivate your app at https://www.strava.com/settings/api and re-run --sync.\n"
+            "  - On a free Strava account: download your archive from Strava (Settings -> My Account -> "
+            "Download or Delete Your Account) and import it with:\n"
+            "      strava-visualizer --import-export /path/to/export.zip"
+        )
     except strava_exc.RateLimitExceeded as e:
         _flush_batch()
         result.interrupted = True
