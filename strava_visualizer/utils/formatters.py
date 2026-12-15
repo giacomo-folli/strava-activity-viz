@@ -1,5 +1,40 @@
 """Utility functions for formatting data display."""
 
+from datetime import datetime
+
+
+def format_date(date_str, date_format="%Y-%m-%d"):
+    """Parse an ISO-like date/datetime string and format it using date_format."""
+    if not date_str:
+        return "N/A"
+
+    raw = str(date_str).strip()
+    if not raw:
+        return "N/A"
+
+    normalized = raw[:-1] + "+00:00" if raw.endswith("Z") else raw
+    parsed = None
+    try:
+        parsed = datetime.fromisoformat(normalized)
+    except ValueError:
+        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d"):
+            try:
+                parsed = datetime.strptime(raw, fmt)
+                break
+            except ValueError:
+                continue
+
+    if parsed is None:
+        try:
+            parsed = datetime.strptime(raw[:10], "%Y-%m-%d")
+        except ValueError:
+            return raw[:10]
+
+    try:
+        return parsed.strftime(date_format)
+    except ValueError:
+        return parsed.strftime("%Y-%m-%d")
+
 
 def format_duration(seconds):
     """Convert seconds to human-readable duration."""

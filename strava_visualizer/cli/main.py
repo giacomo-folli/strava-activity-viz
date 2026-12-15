@@ -4,7 +4,7 @@ import os
 import sqlite3
 import sys
 
-from .argument_parser import create_argument_parser
+from .argument_parser import USE_CONFIG_DEFAULT, create_argument_parser
 from ..config.config_manager import StravaConfig
 from ..database.connection import connect_to_db
 from ..utils.colors import Colors
@@ -33,38 +33,67 @@ def validate_db_file(path):
         sys.exit(1)
 
 
+def _has_visualization_args(args):
+    """Return True if any visualization or database positional options were supplied."""
+    return any([
+        args.database,
+        args.all,
+        args.summary,
+        args.types,
+        args.monthly,
+        args.year is not None,
+        args.recent is not None,
+        args.gear,
+        args.records,
+    ])
+
+
 def handle_config_commands(args, config):
     """Handle configuration-related commands."""
-    if args.config:
-        config.show_config()
-        return True
-
-    if args.edit_config:
-        if not config.edit_config():
-            sys.exit(1)
-        print(f"{Colors.OKGREEN}Configuration file saved/closed.{Colors.ENDC}")
-        print(f"Location: {config.config_file}")
-        return True
+    if not any([args.set_db, args.edit_config, args.config]):
+        return False
 
     if args.set_db:
         resolved_path = resolve_db_path(args.set_db)
         validate_db_file(resolved_path)
         config.set_db_path(resolved_path)
         print(f"{Colors.OKGREEN}Database path set to: {resolved_path}{Colors.ENDC}")
-        return True
 
-    return False
+    if args.edit_config:
+        if not config.edit_config():
+            sys.exit(1)
+        print(f"{Colors.OKGREEN}Configuration file saved/closed.{Colors.ENDC}")
+        print(f"Location: {config.config_file}")
+
+    if args.config:
+        config.show_config()
+
+    if _has_visualization_args(args):
+        print(
+            f"{Colors.WARNING}Warning: Visualization options are ignored when running configuration commands.{Colors.ENDC}",
+            file=sys.stderr,
+        )
+
+    return True
 
 
-def determine_database_path(args, config):
+def _format_cli_invocation(prog):
+    """Format a user-facing command hint from parser.prog."""
+    if prog.endswith(".py"):
+        return f"python {prog}"
+    return prog
+
+
+def determine_database_path(args, config, prog="strava-visualizer"):
     """Determine the database path from arguments or config."""
     db_path = args.database
     if not db_path:
         db_path = config.get_db_path()
         if not db_path:
+            cmd = _format_cli_invocation(prog)
             print(f"{Colors.FAIL}Error: No database path specified.{Colors.ENDC}", file=sys.stderr)
-            print(f"Use: {Colors.OKBLUE}python main.py <database_path>{Colors.ENDC}", file=sys.stderr)
-            print(f"Or set default with: {Colors.OKBLUE}python main.py --set-db <database_path>{Colors.ENDC}", file=sys.stderr)
+            print(f"Use: {Colors.OKBLUE}{cmd} <database_path>{Colors.ENDC}", file=sys.stderr)
+            print(f"Or set default with: {Colors.OKBLUE}{cmd} --set-db <database_path>{Colors.ENDC}", file=sys.stderr)
             sys.exit(1)
 
     resolved_path = resolve_db_path(db_path)
@@ -74,8 +103,16 @@ def determine_database_path(args, config):
 
 def run_visualizations(args, conn, config):
     """Run the requested visualizations."""
-    # Get recent limit from config if not specified
-    recent_limit = args.recent if args.recent is not None else config.get_recent_limit()
+    if args.recent is None or args.recent is USE_CONFIG_DEFAULT:
+        recent_limit = config.get_recent_limit()
+    else:
+        recent_limit = args.recent
+
+    if args.year is not None and not (args.all or args.monthly):
+        print(
+            f"{Colors.WARNING}Warning: --year only applies to --monthly or --all and will be ignored.{Colors.ENDC}",
+            file=sys.stderr,
+        )
 
     if args.all:
         show_activity_summary(conn, config)
@@ -98,27 +135,31 @@ def run_visualizations(args, conn, config):
         if args.records:
             show_personal_records(conn, config)
 
-        # If no specific options, show summary by default
+        # If no specific options, show summary and recent activities by default
         if not any([args.summary, args.types, args.monthly, args.recent is not None, args.gear, args.records]):
             show_activity_summary(conn, config)
-            show_recent_activities(conn, 5, config)
+            show_recent_activities(conn, recent_limit, config)
 
 
 def main():
     """Main application entry point."""
-    # Load configuration
-    config = StravaConfig()
-
-    # Parse arguments
+    # Parse arguments first so --help and invalid args do not touch config files
     parser = create_argument_parser()
     args = parser.parse_args()
+
+    # Configure default TTY/NO_COLOR behavior before loading config
+    Colors.configure(use_colors=True)
+
+    # Load configuration and apply configured color preference
+    config = StravaConfig()
+    Colors.configure(use_colors=config.use_colors())
 
     # Handle configuration commands
     if handle_config_commands(args, config):
         return
 
     # Determine database path
-    db_path = determine_database_path(args, config)
+    db_path = determine_database_path(args, config, prog=parser.prog)
 
     # Connect to database
     conn = connect_to_db(db_path)

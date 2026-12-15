@@ -44,8 +44,8 @@ def show_gear_stats(conn, config=None):
 
     for gear in gear_stats:
         gear_name = bikes.get(gear['gear_id']) or f"Gear {gear['gear_id']}"
-        distance = format_distance(gear['total_distance'] or 0)
-        time = format_duration(gear['total_time'] or 0)
+        distance = format_distance(gear['total_distance'])
+        time = format_duration(gear['total_time'])
 
         print(f"{Colors.OKGREEN}{gear_name}:{Colors.ENDC}")
         print(f"  Activities: {gear['count']}")

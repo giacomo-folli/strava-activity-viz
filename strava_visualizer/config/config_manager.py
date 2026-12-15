@@ -213,3 +213,8 @@ class StravaConfig:
     def use_colors(self):
         """Check if colors should be used."""
         return (self.get_display_setting('use_colors', 'true') or '').strip().lower() == 'true'
+
+    def get_date_format(self):
+        """Get configured date display format."""
+        fmt = (self.get_display_setting('date_format', '%Y-%m-%d') or '').strip()
+        return fmt or '%Y-%m-%d'
