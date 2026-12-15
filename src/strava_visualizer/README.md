@@ -19,7 +19,12 @@ src/strava_visualizer/
 │   ├── __init__.py
 │   ├── connection.py        # Read-only SQLite connection & schema check
 │   ├── filters.py           # Shared parameterized SQL filter builder
-│   └── queries.py           # Read-only SQL query functions
+│   ├── queries.py           # Read-only SQL query functions
+│   └── schema.py            # Default DB path & strava-offline schema creation
+├── strava/                  # Strava API integration
+│   ├── __init__.py
+│   ├── auth.py              # Guided OAuth2 flow, token refresh, 0600 storage
+│   └── sync.py              # Incremental/full batched activity & gear sync
 ├── utils/                   # Utility functions
 │   ├── __init__.py
 │   ├── colors.py            # ANSI color codes with TTY & NO_COLOR support

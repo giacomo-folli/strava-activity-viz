@@ -1,4 +1,4 @@
-"""Main CLI orchestration: argument handling, config commands, and visualization dispatch."""
+"""Main CLI orchestration: argument handling, config commands, Strava sync, and visualization dispatch."""
 
 from __future__ import annotations
 
@@ -11,6 +11,9 @@ import sys
 from .argument_parser import USE_CONFIG_DEFAULT, create_argument_parser
 from ..config.config_manager import StravaConfig
 from ..database.connection import connect_to_db
+from ..database.schema import ensure_database_schema, resolve_default_db_file
+from ..strava.auth import StravaAuthError, get_authenticated_client
+from ..strava.sync import sync_strava
 from ..utils.colors import Colors
 from ..visualizers import (
     show_activity_summary,
@@ -37,18 +40,27 @@ def validate_db_file(path: str) -> None:
         sys.exit(1)
 
 
-def _has_visualization_args(args: argparse.Namespace) -> bool:
-    """Return True if any visualization flag or positional database argument was supplied."""
+def _has_explicit_visualization_flags(args: argparse.Namespace) -> bool:
+    """Return True if any explicit visualization flag was supplied."""
     return any([
-        args.database,
         args.all,
         args.summary,
         args.types,
         args.monthly,
-        args.year is not None,
         args.recent is not None,
         args.gear,
         args.records,
+    ])
+
+
+def _has_non_config_args(args: argparse.Namespace) -> bool:
+    """Return True if any visualization, sync, or database positional options were supplied."""
+    return any([
+        args.database,
+        args.sync,
+        args.full_sync,
+        args.year is not None,
+        _has_explicit_visualization_flags(args),
     ])
 
 
@@ -79,13 +91,68 @@ def handle_config_commands(args: argparse.Namespace, config: StravaConfig) -> bo
     if args.config:
         config.show_config()
 
-    if _has_visualization_args(args):
+    if _has_non_config_args(args):
         print(
             f"{Colors.WARNING}Warning: Visualization options are ignored when running configuration commands.{Colors.ENDC}",
             file=sys.stderr,
         )
 
     return True
+
+
+def _resolve_sync_database_path(args: argparse.Namespace, config: StravaConfig) -> str:
+    """Resolve the target DB path for --sync, auto-configuring the default path if unset."""
+    configured = args.database or config.get_db_path()
+    if configured:
+        resolved = resolve_db_path(configured)
+        if os.path.isdir(resolved):
+            print(f"{Colors.FAIL}Error: Database path is not a file: {resolved}{Colors.ENDC}", file=sys.stderr)
+            sys.exit(1)
+        return resolved
+
+    default_path = resolve_db_path(resolve_default_db_file())
+    config.set_db_path(default_path)
+    print(f"{Colors.OKBLUE}Initialized default database path:{Colors.ENDC} {default_path}")
+    return default_path
+
+
+def handle_sync_command(args: argparse.Namespace, config: StravaConfig) -> tuple[bool, str | None]:
+    """Run Strava sync if --sync or --full-sync was requested.
+
+    Returns:
+        (ran_sync, db_path) so the caller can optionally proceed to visualizations.
+    """
+    if not (args.sync or args.full_sync):
+        return False, None
+
+    db_path = _resolve_sync_database_path(args, config)
+
+    try:
+        client, _ = get_authenticated_client(config)
+    except StravaAuthError as e:
+        print(f"{Colors.FAIL}Error: {e}{Colors.ENDC}", file=sys.stderr)
+        sys.exit(1)
+
+    mode_label = "full" if args.full_sync else "incremental"
+    print(f"{Colors.OKCYAN}Starting {mode_label} Strava sync...{Colors.ENDC}")
+
+    try:
+        with closing(ensure_database_schema(db_path)) as conn:
+            result = sync_strava(conn, client, full_sync=args.full_sync)
+    except sqlite3.Error as e:
+        print(f"{Colors.FAIL}Error writing to database '{db_path}': {e}{Colors.ENDC}", file=sys.stderr)
+        sys.exit(1)
+
+    if result.interrupted:
+        print(f"{Colors.WARNING}{result.error_message}{Colors.ENDC}", file=sys.stderr)
+        sys.exit(1)
+
+    print(
+        f"{Colors.OKGREEN}Sync complete: {result.activities_synced} activities and "
+        f"{result.gear_synced} gear items synced.{Colors.ENDC}"
+    )
+    print(f"Database: {db_path}")
+    return True, db_path
 
 
 def _format_cli_invocation(prog: str) -> str:
@@ -103,8 +170,9 @@ def determine_database_path(
     if not db_path:
         cmd = _format_cli_invocation(prog)
         print(f"{Colors.FAIL}Error: No database path specified.{Colors.ENDC}", file=sys.stderr)
-        print(f"Use: {Colors.OKBLUE}{cmd} <database_path>{Colors.ENDC}", file=sys.stderr)
-        print(f"Or set default with: {Colors.OKBLUE}{cmd} --set-db <database_path>{Colors.ENDC}", file=sys.stderr)
+        print(f"Sync from Strava: {Colors.OKBLUE}{cmd} --sync{Colors.ENDC}", file=sys.stderr)
+        print(f"Or specify an existing DB: {Colors.OKBLUE}{cmd} <database_path>{Colors.ENDC}", file=sys.stderr)
+        print(f"Or set a default DB: {Colors.OKBLUE}{cmd} --set-db <database_path>{Colors.ENDC}", file=sys.stderr)
         sys.exit(1)
 
     resolved_path = resolve_db_path(db_path)
@@ -142,15 +210,7 @@ def run_visualizations(
         show_personal_records(conn, config)
         return
 
-    explicit_selection = any([
-        args.summary,
-        args.types,
-        args.monthly,
-        args.recent is not None,
-        args.gear,
-        args.records,
-    ])
-    if not explicit_selection:
+    if not _has_explicit_visualization_flags(args):
         show_activity_summary(conn, config)
         show_recent_activities(conn, recent_limit, config)
         return
@@ -184,7 +244,19 @@ def main() -> None:
     if handle_config_commands(args, config):
         return
 
-    db_path = determine_database_path(args, config, prog=parser.prog)
+    ran_sync, synced_db_path = handle_sync_command(args, config)
+    if ran_sync:
+        if not _has_explicit_visualization_flags(args):
+            if args.year is not None:
+                print(
+                    f"{Colors.WARNING}Warning: --year only applies to --monthly or --all and will be ignored.{Colors.ENDC}",
+                    file=sys.stderr,
+                )
+            return
+        db_path = synced_db_path or determine_database_path(args, config, prog=parser.prog)
+    else:
+        db_path = determine_database_path(args, config, prog=parser.prog)
+
     with closing(connect_to_db(db_path)) as conn:
         try:
             run_visualizations(args, conn, config)
